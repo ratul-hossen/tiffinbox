@@ -1470,3 +1470,10 @@ taken from its public preview.
   Profile (header card with initial avatar, Account/More groups, outlined
   logout) and Favorites (pill toggle). The shared top bar on non-Home tabs
   shows the tab name in bold instead of "TiffinBox". **Home is untouched.**
+- **Default theme (owner, 2026-12-03):** `DEFAULT_PALETTE = BITEDASH`
+  (ThemePreferences.kt) with mode SYSTEM, i.e. a fresh install follows the
+  phone's light/dark setting. Saved choices are kept.
+- **Real logo:** `BrandLogo()` (ui/components/BrandLogo.kt) shows
+  `res/drawable-nodpi/tiffinbox_logo.jpg` (from `AppIcon/play_store_icon_512.png`)
+  on Splash, Login and Role Select instead of the old 🍱 emoji tile. The
+  launcher icons already matched `AppIcon/res`. Released as **v1.7.0**.

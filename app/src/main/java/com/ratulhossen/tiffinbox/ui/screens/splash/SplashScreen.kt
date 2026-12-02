@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ratulhossen.tiffinbox.R
+import com.ratulhossen.tiffinbox.ui.components.BrandLogo
 import com.ratulhossen.tiffinbox.ui.components.FullBleedPhoto
 import com.ratulhossen.tiffinbox.ui.theme.brandGradient
 import kotlinx.coroutines.delay
@@ -65,26 +66,11 @@ fun SplashScreen(onFinished: suspend () -> Unit) {
                     loop = false,
                     modifier = Modifier.size(260.dp)
                 )
-                Box(
-                    modifier = Modifier
-                        .scale(logoScale.value)
-                        .size(96.dp)
-                        .shadow(20.dp, RoundedCornerShape(28.dp))
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(brandGradient()),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("🍱", fontSize = 48.sp)
-                }
+                // The real logo already carries the "TiffinBox" wordmark,
+                // so the separate big app-name line was dropped.
+                BrandLogo(size = 150.dp, modifier = Modifier.scale(logoScale.value))
             }
-            Spacer(modifier = Modifier.height(18.dp))
-            Text(
-                stringResource(R.string.app_name),
-                color = Color.White,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 stringResource(R.string.splash_tagline),
                 color = Color.White.copy(alpha = 0.85f),

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ratulhossen.tiffinbox.R
+import com.ratulhossen.tiffinbox.ui.components.BrandLogo
 import com.ratulhossen.tiffinbox.ui.components.FullBleedPhoto
 import com.ratulhossen.tiffinbox.ui.components.TiffinButton
 import com.ratulhossen.tiffinbox.ui.components.bottomScrim
@@ -125,14 +126,7 @@ fun RoleSelectionScreen(onRoleSelected: (UserRole) -> Unit) {
 @Composable
 private fun BrandHeader(modifier: Modifier = Modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .shadow(10.dp, RoundedCornerShape(14.dp))
-                .clip(RoundedCornerShape(14.dp))
-                .background(brandGradient()),
-            contentAlignment = Alignment.Center
-        ) { Text("🍱", fontSize = 22.sp) }
+        BrandLogo(size = 48.dp)
         Spacer(modifier = Modifier.width(12.dp))
         Text(stringResource(R.string.app_name), fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }

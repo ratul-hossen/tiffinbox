@@ -18,7 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 /** The current palette's two gradient colors - read via [brandGradient]. */
 data class BrandGradient(val start: Color, val end: Color)
 
-val LocalBrandGradient = staticCompositionLocalOf { BrandGradient(BlackRedBrand.gradientStart, BlackRedBrand.gradientEnd) }
+val LocalBrandGradient = staticCompositionLocalOf { BrandGradient(BiteDashBrand.gradientStart, BiteDashBrand.gradientEnd) }
 
 /**
  * How strongly the root backdrop's colour blobs show (1 = as designed).

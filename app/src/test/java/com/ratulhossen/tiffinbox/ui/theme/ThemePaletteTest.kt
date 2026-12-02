@@ -90,4 +90,11 @@ class ThemePaletteTest {
         assertTrue("BiteDash primary should be orange, hue=$hue", hue in 15f..35f && sat > 0.8f)
         assertTrue(schemeFor(ThemePalette.BITEDASH, false).background == Color.White)
     }
+
+    @Test
+    fun freshInstallGetsBiteDashFollowingThePhone() {
+        assertTrue(DEFAULT_PALETTE == ThemePalette.BITEDASH)
+        assertTrue(ThemePreferences.current == ThemePalette.BITEDASH)
+        assertTrue(ThemePreferences.mode == ThemeMode.SYSTEM)
+    }
 }
