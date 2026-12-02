@@ -4,6 +4,34 @@ All notable changes to the TiffinBox Android app. Versions follow
 [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 How to cut a release: [docs/RELEASING.md](docs/RELEASING.md).
 
+## [1.6.0] - 2026-12-03
+
+Chef-made meal packages, and AI-agent orders that go straight to the kitchen.
+
+### Added
+- **Meal packages made by the chef.** Dashboard -> Meal packages: the chef
+  picks the meal days, weekdays, meals (Breakfast / Lunch / Dinner), the price
+  of each meal and their own discount (0-50 %). Four ready-made packages to
+  start from; hide or delete any time.
+- **Buy a package and pay the kitchen.** Pick a package and a start day, send
+  the price to the kitchen's bKash/Nagad and enter the TrxID and the last 4
+  digits. The chef checks the money, then accepts or rejects it.
+- **Plans now end.** Each plan has its delivery days and an end date, and
+  shows Completed when the last meal is delivered or the last day is over.
+- **Daily delivery ticks.** The chef ticks each meal; the customer gets a
+  notification and sees progress and a day-by-day log.
+- **My Subscriptions**: search, and Running / Waiting / Ended / All filters.
+- **Meal Plans** lists every kitchen's packages with search, meal and length
+  filters, and sorting (best match, cheapest per meal, lowest total, nearest).
+- AI-agent orders: after the customer pays, the order goes straight to the
+  kitchen; the chef checks the TrxID in their own bKash/Nagad and accepts, or
+  cancels with "payment not received". The customer is notified either way.
+
+### Changed
+- The custom plan builder no longer shows a price-per-meal slider (it was
+  never used for the price). Custom plans also get an end date.
+- AI agents can now find and compare meal plans and show the customer's plans.
+
 ## [1.5.0] - 2026-11-19
 
 Everything from the AI-agent review, on top of 1.4.0 (which was tagged
