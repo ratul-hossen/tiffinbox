@@ -68,7 +68,7 @@ Use these tools to find home kitchens and dishes for the signed-in user.
 - Ordering: search/get_menu -> prepare_order (server prices it) -> show the summary to the user -> place_order ONLY after the
   user clearly says yes -> the user must tap Confirm in the TiffinBox app -> the user pays IN ADVANCE by bKash/Nagad Send Money
   to TiffinBox's number and gives the TrxID plus the last 4 digits of the number they paid from (submit_payment, or in the app)
-  -> TiffinBox verifies it -> the kitchen gets the order. There is NO cash on delivery for agent orders.
+  -> the order goes to the kitchen at once. There is NO cash on delivery for agent orders.
   Never invent a TrxID or digits: only pass what the user typed to you.
 - After every order step, tell the user in plain words what was ordered (dishes, kitchen, total) and what they must do next.
 - Coupons: use find_coupons to find the best deal for the user; prepare_order also suggests one. Tell the user about it and
@@ -714,8 +714,8 @@ export function buildServer({ db, props, gate, guard, scopes }: ToolContext): Mc
       title: "Submit the payment TrxID",
       description:
         "Records the payment the CUSTOMER made for an order that is waiting for payment: the bKash/Nagad TrxID, the method, " +
-        "and the last 4 digits of the number they sent the money from (ask the customer for them). TiffinBox matches all " +
-        "three by hand before the kitchen gets the order. Never make any of them up. Each TrxID can be used once.",
+        "and the last 4 digits of the number they sent the money from (ask the customer for them). The order goes to the " +
+        "kitchen as soon as they are submitted. Never make any of them up. Each TrxID can be used once.",
       inputSchema: {
         orderId: orderIdArg(),
         method: z.enum(["bkash", "nagad"]),
@@ -733,8 +733,8 @@ export function buildServer({ db, props, gate, guard, scopes }: ToolContext): Mc
       return json({
         ...orderView(order, names.get(String(order.data.chefId)) ?? "Kitchen", await loadConfig(db)),
         tellUser:
-          "Payment details sent. TiffinBox will check that the money arrived from the number ending " +
-          `${String(order.data.paymentSenderLast4)} and then pass the order to the kitchen.`,
+          "Payment details sent and the order is now with the kitchen. TiffinBox keeps a record of the payment from the " +
+          `number ending ${String(order.data.paymentSenderLast4)}; the chef will accept the order soon.`,
       });
     }),
   );

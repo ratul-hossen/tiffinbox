@@ -13,15 +13,16 @@ import StatCard from "./StatCard";
 /**
  * AI agent orders (mcp-server) are prepaid: the customer sends money by
  * bKash/Nagad to TiffinBox's number and gives the TrxID, the method and the
- * last 4 digits of the number they paid from. Nothing reaches the kitchen
- * until an admin finds that payment in the TiffinBox bKash/Nagad app/SMS.
- * The contract (states, fields, windows) is docs/AGENT_PAYMENTS.md.
- *  - Approve: transaction, still PaymentSubmitted -> "Placed"; coupon use is
- *    counted; an overpayment is recorded as a refund due.
- *  - Ask again: back to AwaitingPayment with a note and a new payBy; the
- *    TrxID claim is deleted so the customer can submit it again.
- *  - Reject: no money found -> cancelled, plates back, the TrxID stays claimed.
+ * last 4 digits of the number they paid from. Since 2026-12-02 (owner) that
+ * submission places the order straight away - it goes to the kitchen with
+ * paymentVerifiedBy "auto" - so this page only TRACKS agent orders:
+ *  - Paid today: every agent order paid today, live, with its TrxID and the
+ *    sender's digits to match against the bKash/Nagad SMS if you want to.
+ *  - Waiting on customer: not confirmed / not paid yet.
  *  - Refunds due: money owed back -> Mark refunded with the refund TrxID.
+ *  - Check payment: only orders paid with an older app version still sit in
+ *    PaymentSubmitted; Approve / Ask again / Reject handle those.
+ * The contract (states, fields, windows) is docs/AGENT_PAYMENTS.md.
  * The chef is paid by TiffinBox separately, outside the app.
  */
 type Tab = "verify" | "waiting" | "refunds" | "verified";
@@ -59,7 +60,7 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
   const { data: orders, loading } = useCollection<Order>("orders");
   const { data: chefs } = useCollection<Chef>("chefs");
   const { data: coupons } = useCollection<Coupon>("coupons");
-  const [tab, setTab] = useState<Tab>("verify");
+  const [tab, setTab] = useState<Tab>("verified");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<Msg>(null);
   const [now, setNow] = useState(Date.now());
@@ -353,10 +354,11 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
   }
 
   const tabs: [Tab, string][] = [
-    ["verify", `Check payment (${toVerifyAll.length})`],
+    ["verified", `Paid today (${verifiedTodayAll.length})`],
     ["waiting", `Waiting on customer (${waitingAll.length})`],
     ["refunds", `Refunds due (${refundsAll.length})`],
-    ["verified", `Verified today (${verifiedTodayAll.length})`],
+    // Legacy: only orders paid with an app from before direct placement.
+    ...(toVerifyAll.length > 0 || tab === "verify" ? [["verify", `Check payment - old app (${toVerifyAll.length})`] as [Tab, string]] : []),
   ];
   const list = tab === "verify" ? toVerify : tab === "waiting" ? waiting : tab === "refunds" ? refunds : verifiedToday;
 
@@ -367,12 +369,12 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard
-          label="To check"
-          value={toVerifyAll.length}
-          caption={`${formatCurrency(sum(toVerifyAll, (o) => o.totalPrice ?? 0))} waiting for you`}
+          label="Waiting on customer"
+          value={waitingAll.length}
+          caption="not confirmed or not paid yet"
         />
         <StatCard
-          label="Verified today"
+          label="Paid today"
           value={formatCurrency(sum(verifiedTodayAll, (o) => o.paymentAmountReceived ?? o.totalPrice ?? 0))}
           caption={`${verifiedTodayAll.length} payments`}
         />
@@ -401,6 +403,12 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
         <p className="text-sm text-apple-secondary">
           Open the TiffinBox bKash/Nagad account and find the received-money SMS with this TrxID. Check the amount, the
           sender's last 4 digits and the time, then Approve. Never approve a payment you can't see.
+        </p>
+      )}
+      {tab === "verified" && (
+        <p className="text-sm text-apple-secondary">
+          Agent orders go to the kitchen the moment the customer submits the payment - no approval needed. This list is
+          for tracking: if a TrxID never shows up in the TiffinBox bKash/Nagad account, cancel that order from Orders.
         </p>
       )}
       {tab === "refunds" && (
@@ -601,9 +609,11 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
 
                 {tab === "verified" && (
                   <div className="text-xs text-apple-secondary">
-                    {methodName(o.paymentMethod)} <span className="font-mono">{o.paymentTransactionId}</span> · received{" "}
-                    {formatCurrency(o.paymentAmountReceived ?? o.totalPrice ?? 0)} · verified {formatDateTime(o.paymentVerifiedAt)} by{" "}
-                    {o.paymentVerifiedBy ?? "–"} · now <span className="font-medium">{o.status}</span>
+                    {methodName(o.paymentMethod)} <span className="font-mono">{o.paymentTransactionId}</span>
+                    {o.paymentSenderLast4 ? ` from …${o.paymentSenderLast4}` : ""} ·{" "}
+                    {formatCurrency(o.paymentAmountReceived ?? o.totalPrice ?? 0)} · paid {formatDateTime(o.paymentVerifiedAt)}
+                    {o.paymentVerifiedBy === "auto" ? " · sent to the kitchen automatically" : ` · approved by ${o.paymentVerifiedBy ?? "–"}`}
+                    {" "}· now <span className="font-medium">{o.status}</span>
                     {o.refundStatus ? ` · refund ${o.refundStatus}` : ""}
                   </div>
                 )}

@@ -308,12 +308,28 @@ service cloud.firestore {
     // Paying from the app: the TrxID is claimed in payment_txn_ids in the same
     // batch, so one TrxID can never pay for two orders. The customer gives the
     // TrxID, the method and the last 4 digits of the number they paid from,
-    // until payBy + 30 min (PAYMENT_GRACE).
+    // until payBy + 30 min (PAYMENT_GRACE). Submitting the payment places the
+    // order ("Placed", paymentVerifiedBy "auto", placedAt + paymentVerifiedAt
+    // = now) - no admin approval (owner, 2026-12-02). "PaymentSubmitted" is
+    // still accepted from app versions released before that change.
+    function agentPaymentPlacedOk() {
+      let d = request.resource.data;
+      return d.status == "Placed" &&
+        d.diff(resource.data).affectedKeys().hasOnly(["status", "paymentMethod", "paymentTransactionId", "paymentSenderLast4", "paymentSubmittedAt", "paymentSubmittedVia", "placedAt", "paymentVerifiedAt", "paymentVerifiedBy"]) &&
+        d.get("paymentVerifiedBy", "") == "auto" &&
+        d.get("placedAt", 0) is int && d.get("paymentVerifiedAt", 0) is int &&
+        d.placedAt >= request.time.toMillis() - 300000 && d.placedAt <= request.time.toMillis() + 300000 &&
+        d.paymentVerifiedAt == d.placedAt;
+    }
+    function agentPaymentLegacyOk() {
+      let d = request.resource.data;
+      return d.status == "PaymentSubmitted" &&
+        d.diff(resource.data).affectedKeys().hasOnly(["status", "paymentMethod", "paymentTransactionId", "paymentSenderLast4", "paymentSubmittedAt", "paymentSubmittedVia"]);
+    }
     function agentPaymentOk(orderId) {
       let d = request.resource.data;
       return resource.data.get("source", "") == "agent" &&
-        resource.data.status == "AwaitingPayment" && d.status == "PaymentSubmitted" &&
-        d.diff(resource.data).affectedKeys().hasOnly(["status", "paymentMethod", "paymentTransactionId", "paymentSenderLast4", "paymentSubmittedAt", "paymentSubmittedVia"]) &&
+        resource.data.status == "AwaitingPayment" && (agentPaymentPlacedOk() || agentPaymentLegacyOk()) &&
         d.paymentMethod in ["BKASH", "NAGAD"] &&
         d.paymentTransactionId is string && d.paymentTransactionId.matches("^[A-Z0-9]{8,12}$") &&
         d.get("paymentSenderLast4", "") is string && d.get("paymentSenderLast4", "").matches("^[0-9]{4}$") &&
@@ -372,7 +388,10 @@ service cloud.firestore {
         request.resource.data.get("senderLast4", "").matches("^[0-9]{4}$") &&
         getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get("paymentSenderLast4", "") == request.resource.data.senderLast4 &&
         getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerId == request.auth.uid &&
-        getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == "PaymentSubmitted" &&
+        // Only while that order is being paid in this same batch: it was
+        // AwaitingPayment and is now Placed (or PaymentSubmitted, older apps).
+        get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == "AwaitingPayment" &&
+        getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status in ["Placed", "PaymentSubmitted"] &&
         txnKey == request.resource.data.method + "_" +
           getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.paymentTransactionId;
       allow update: if false;

@@ -1374,6 +1374,21 @@ In-app assistant = later, separate decision.
     `isRealSale` shared by Dashboard/Orders/Revenue.
   - Tests: firestore-tests 98, mcp vitest 64, e2e 104.
 
+## Agent orders without admin approval (2026-12-02, owner)
+
+Owner: the admin panel must not gate agent orders. **Submitting the payment
+(TrxID + method + sender last 4, via `submit_payment` or the app) places the
+order at once**: `status "Placed"`, `placedAt`/`paymentVerifiedAt` = now,
+`paymentVerifiedBy: "auto"`; the chef is notified, the order message goes
+into the chat and the coupon use is counted in the same step (MCP server
+`submitPayment`, app `submitAgentPayment` + `announceAgentOrderPlaced`).
+admin-web Agent Payments only tracks (Paid today / Waiting / Refunds; the
+Approve queue stays only for legacy `PaymentSubmitted` orders from old app
+builds, which the rules still accept). The chef dashboard's order lists are
+live (`FirestoreOrderRepository.listenChefOrders`). Workflow for the team:
+`docs/MCP_ORDER_WORKFLOW.md`; contract: `docs/AGENT_PAYMENTS.md`. Tests:
+firestore-tests 103, mcp vitest 64, e2e 107.
+
 ## License + judging README (2026-11-19)
 
 Owner switched the license from "All Rights Reserved" to **GNU AGPL v3**

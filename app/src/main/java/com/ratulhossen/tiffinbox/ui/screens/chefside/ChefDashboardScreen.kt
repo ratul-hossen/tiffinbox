@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -189,6 +190,19 @@ fun ChefDashboardScreen(
             earnings = FirestoreOrderRepository.getEarningsSummary(chefId)
             subscribers = FirestoreSubscriptionRepository.getChefSubscriptions(chefId)
         }
+    }
+
+    // Live order lists: a new order (an AI agent order the moment its payment
+    // is submitted, too) shows up without reopening the dashboard.
+    DisposableEffect(chefId, isApproved) {
+        val registration = if (isApproved == true) {
+            FirestoreOrderRepository.listenChefOrders(chefId) { all ->
+                orders = FirestoreOrderRepository.incomingFrom(all)
+                activeOrders = FirestoreOrderRepository.activeFrom(all)
+                preOrders = FirestoreOrderRepository.upcomingPreOrdersFrom(all)
+            }
+        } else null
+        onDispose { registration?.remove() }
     }
 
     fun respondToOrder(orderId: String, newStatus: String) {

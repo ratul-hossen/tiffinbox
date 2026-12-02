@@ -139,6 +139,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, "orders", "g1"), agentOrder({ status: "AwaitingPayment", payBy: now - 10 * 60000 }));
   await setDoc(doc(db, "orders", "g2"), agentOrder({ status: "AwaitingPayment", payBy: now - 31 * 60000 }));
   await setDoc(doc(db, "orders", "g3"), agentOrder({ status: "AwaitingPayment", payBy: now - 10 * 60000 }));
+  await setDoc(doc(db, "orders", "L1"), agentOrder({ status: "AwaitingPayment", payBy: now + 3600000 }));
+  await setDoc(doc(db, "orders", "x1"), agentOrder({ status: "AwaitingPayment", payBy: now + 3600000 }));
   // Paid (admin-verified) agent orders waiting for the chef.
   const paid = (over) => agentOrder({ status: "Placed", placedAt: now - 60000, paymentMethod: "BKASH", paymentVerifiedAt: now - 60000, ...over });
   await setDoc(doc(db, "orders", "p1"), paid());
@@ -158,19 +160,35 @@ await t("the customer can't skip payment and mark it Placed", () =>
 
 // The app's submit: TrxID + method + last 4 digits of the sender's number, claimed in payment_txn_ids in one batch.
 // last4 / claimLast4 = null leaves that field out.
-const pay = (db, id, method, txn, claimTxn = true, claimFor = id, last4 = "5678", claimLast4 = last4) => {
+// Paying places the order at once (no admin approval); legacy = the old
+// PaymentSubmitted write from app versions before that change. [extra]
+// overrides fields of the order update.
+const pay = (db, id, method, txn, claimTxn = true, claimFor = id, last4 = "5678", claimLast4 = last4, legacy = false, extra = {}) => {
   const b = writeBatch(db);
   if (claimTxn) {
     const claim = { orderId: claimFor, customerId: CUST, method, createdAt: Date.now() };
     if (claimLast4 !== null) claim.senderLast4 = claimLast4;
     b.set(doc(db, "payment_txn_ids", `${method}_${txn}`), claim);
   }
-  const upd = { status: "PaymentSubmitted", paymentMethod: method, paymentTransactionId: txn, paymentSubmittedAt: Date.now(), paymentSubmittedVia: "app" };
+  const at = Date.now();
+  const upd = legacy
+    ? { status: "PaymentSubmitted", paymentMethod: method, paymentTransactionId: txn, paymentSubmittedAt: at, paymentSubmittedVia: "app" }
+    : { status: "Placed", placedAt: at, paymentVerifiedAt: at, paymentVerifiedBy: "auto", paymentMethod: method, paymentTransactionId: txn, paymentSubmittedAt: at, paymentSubmittedVia: "app" };
   if (last4 !== null) upd.paymentSenderLast4 = last4;
+  Object.assign(upd, extra);
   b.update(doc(db, "orders", id), upd);
   return b.commit();
 };
-await t("customer submits a bKash TrxID from the app", () => assertSucceeds(pay(cust, "a3", "BKASH", "TRX1234567")));
+await t("customer submits a bKash TrxID from the app and the order is Placed", () => assertSucceeds(pay(cust, "a3", "BKASH", "TRX1234567")));
+await t("…the chef can then accept it straight away (no admin step)", () => assertSucceeds(updateDoc(doc(chef, "orders", "a3"), { status: "Accepted" })));
+await t("an older app's PaymentSubmitted write is still accepted", () =>
+  assertSucceeds(pay(cust, "L1", "BKASH", "TRXLEGACY1", true, "L1", "5678", "5678", true)));
+await t("paying can't claim an admin verified it", () =>
+  assertFails(pay(cust, "x1", "BKASH", "TRXFAKEADM", true, "x1", "5678", "5678", false, { paymentVerifiedBy: "admin@x" })));
+await t("paying can't backdate placedAt", () =>
+  assertFails(pay(cust, "x1", "BKASH", "TRXBACKDT1", true, "x1", "5678", "5678", false, { placedAt: Date.now() - 86400000, paymentVerifiedAt: Date.now() - 86400000 })));
+await t("paying can't write other fields (e.g. totalPrice)", () =>
+  assertFails(pay(cust, "x1", "BKASH", "TRXTOTAL01", true, "x1", "5678", "5678", false, { totalPrice: 1 })));
 await t("the same TrxID can't pay for a second order", () => assertFails(pay(cust, "a4", "BKASH", "TRX1234567")));
 await t("a TrxID without claiming it in payment_txn_ids", () => assertFails(pay(cust, "a4", "NAGAD", "NGD7654321", false)));
 await t("a malformed TrxID", () => assertFails(pay(cust, "a4", "NAGAD", "bad-id")));

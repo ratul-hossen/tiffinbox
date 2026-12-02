@@ -5,21 +5,22 @@
  *  - no cash on delivery: the customer pays in advance by bKash/Nagad
  *    Send Money to TiffinBox's number and gives the TrxID, the method and
  *    the last 4 digits of the number they paid from (agent or app);
- *  - an admin checks the payment by hand (admin-web) before the kitchen
- *    ever sees the order; the chef is paid by TiffinBox later, outside the app.
+ *  - the moment the TrxID is submitted the order goes straight to the
+ *    kitchen ("Placed"); no admin approval (owner, 2026-12-02). admin-web
+ *    only tracks agent orders; the chef is paid by TiffinBox later.
  *
  * Status flow (only "Placed" onwards is visible to the chef):
  *   AwaitingConfirmation --app Confirm (15 min)--> AwaitingPayment
- *     --TrxID + method + sender last 4 (payBy + 30 min grace)--> PaymentSubmitted
- *     --admin Approve--> Placed -> Accepted -> ... (the normal app flow)
- *     --admin Ask again--> AwaitingPayment (paymentNote shown)
- *     --admin Reject / timeout / customer cancel--> Cancelled (plates given back)
+ *     --TrxID + method + sender last 4 (payBy + 30 min grace)--> Placed
+ *       (paymentVerifiedBy "auto") -> Accepted -> ... (the normal app flow)
+ *   timeout / customer cancel before payment --> Cancelled (plates given back)
  *   Placed (paid) not accepted within 12 h --> Cancelled + refundStatus "due"
+ *   PaymentSubmitted only exists on orders paid before this change.
  *
  * Prices are always computed here from fresh Firestore data, never taken
  * from the agent. The same formulas as the app (pricing.ts, rewards.ts,
  * coupons.ts). A coupon is checked when quoting and again when placing; its
- * use is counted when an admin approves the payment (the order is real only
+ * use is counted when the payment is submitted (the order is real only
  * then). Spending points stays in the app for now.
  */
 import { DeliveryContext, haversineKm, quoteKitchen, surchargeAt } from "./pricing";
@@ -32,7 +33,7 @@ import { rankDiscount, rewardsFromOrders } from "./rewards";
 export const AWAITING_CONFIRMATION = "AwaitingConfirmation";
 export const AWAITING_PAYMENT = "AwaitingPayment";
 export const PAYMENT_SUBMITTED = "PaymentSubmitted";
-/** Agent-order states before an admin has verified the payment (the chef never sees these). */
+/** Agent-order states before the payment is in (the chef never sees these). PaymentSubmitted is legacy. */
 export const AGENT_PENDING = [AWAITING_CONFIRMATION, AWAITING_PAYMENT, PAYMENT_SUBMITTED];
 /** A "real" order with a kitchen: verified and not cancelled. */
 export const REAL_ORDER_STATUSES = ["Placed", "Accepted", "Cooking", "OutForDelivery", "Delivered"];
@@ -44,7 +45,7 @@ const ORDER_FIELDS = [
   "rankDiscount", "totalPrice", "status", "placedAt", "cancelReason", "rejectReason", "paymentMethod",
   "paymentTransactionId", "paymentSenderLast4", "paymentVerifiedAt", "paymentNote", "source", "confirmBy", "payBy",
   "mealQuantities", "platesReserved", "platesRestored", "estimatedDeliveryMinutes", "deliveryAddress",
-  "agentClientName", "refundStatus", "refundAmount", "refundReason",
+  "agentClientName", "couponCode", "refundStatus", "refundAmount", "refundReason",
 ];
 
 export class OrderError extends Error {}
@@ -242,7 +243,7 @@ const STATUS_TEXT: Record<string, string> = {
   [AWAITING_PAYMENT]:
     "Confirmed. Waiting for the advance payment (bKash/Nagad Send Money), then its TrxID and the last 4 digits of the number it was sent from.",
   [PAYMENT_SUBMITTED]: "TrxID received. TiffinBox is checking the payment; the kitchen gets the order once it's verified.",
-  Placed: "Payment verified. The order is with the kitchen, waiting for the chef to accept it.",
+  Placed: "Paid. The order is with the kitchen, waiting for the chef to accept it.",
   Accepted: "The chef accepted the order.",
   Cooking: "The food is being cooked.",
   OutForDelivery: "The order is on its way.",
@@ -667,6 +668,29 @@ export async function submitPayment(
   if (!last4) throw new OrderError("Ask the customer for the last 4 digits of the bKash/Nagad number they paid from.");
   const paymentMethod = method === "bkash" ? "BKASH" : "NAGAD";
   const now = Date.now();
+  const chefId = str(order.data.chefId);
+  const items = (Array.isArray(order.data.items) ? order.data.items : []) as Array<Record<string, unknown>>;
+  const itemsText = items.map((i) => `${cleanText(i.mealName, 80)} x${num(i.quantity)}`).join(", ");
+  const total = num(order.data.totalPrice);
+  // Paying places the order: it goes to the kitchen at once (no admin approval).
+  // placedAt restarts so the chef's 12-hour acceptance window starts now;
+  // paymentVerifiedAt marks it as a paid agent order (refund rules key off it).
+  const paid = {
+    status: "Placed",
+    placedAt: now,
+    paymentMethod,
+    paymentTransactionId: txn,
+    paymentSenderLast4: last4,
+    paymentSubmittedAt: now,
+    paymentSubmittedVia: "agent",
+    paymentVerifiedAt: now,
+    paymentVerifiedBy: "auto",
+  };
+  const chatId = `${uid}_${chefId}`;
+  const kitchenName = cleanText((await loadKitchens(db)).find((k) => k.id === chefId)?.name ?? "Kitchen", 80);
+  const chatText =
+    `🍱 নতুন অর্ডার (AI এজেন্টের মাধ্যমে, আগে পেমেন্ট হয়েছে)\nঅর্ডার আইডি: ${shortId(order.id)}\n` +
+    `খাবার: ${itemsText}\nমোট মূল্য: ৳${total}\nপেমেন্ট: ${paymentMethod} ${txn}`;
   try {
     await db.commit([
       // Each TrxID can pay for one order only (create fails if it already exists).
@@ -675,24 +699,25 @@ export async function submitPayment(
         path: `payment_txn_ids/${paymentMethod}_${txn}`,
         data: { orderId: order.id, customerId: uid, method: paymentMethod, senderLast4: last4, createdAt: now },
       },
-      {
-        op: "update",
-        path: `orders/${order.id}`,
-        data: {
-          status: PAYMENT_SUBMITTED,
-          paymentMethod,
-          paymentTransactionId: txn,
-          paymentSenderLast4: last4,
-          paymentSubmittedAt: now,
-          paymentSubmittedVia: "agent",
-        },
-        ifUpdateTime: order.updateTime,
-      },
+      { op: "update", path: `orders/${order.id}`, data: paid, ifUpdateTime: order.updateTime },
       notification(
         uid,
-        "পেমেন্ট জমা হয়েছে · Payment submitted",
-        `${paymentMethod} TrxID ${txn} (from a number ending ${last4}) for order ${shortId(order.id)}. TiffinBox will verify it soon.`,
+        "অর্ডার কিচেনে গেছে · Order sent to the kitchen",
+        `${paymentMethod} TrxID ${txn} received for order ${shortId(order.id)}. The kitchen has your order now.`,
       ),
+      notification(chefId, "New order (prepaid)", `${itemsText} - ৳${total}, already paid. Open your dashboard to accept it.`),
+      // The same order message the app posts in the customer-kitchen chat.
+      {
+        op: "merge",
+        path: `chats/${chatId}`,
+        data: { customerId: uid, chefId, chefName: kitchenName, lastMessage: chatText, lastMessageAt: now },
+        increments: { unreadForChef: 1 },
+      },
+      {
+        op: "create",
+        path: `chats/${chatId}/messages/${randomId()}`,
+        data: { senderId: uid, text: chatText, sentAt: now, type: "text", viaAgent: true },
+      },
     ]);
   } catch (e) {
     if (e instanceof ConflictError) {
@@ -705,7 +730,15 @@ export async function submitPayment(
   } finally {
     forgetMyOrders(uid);
   }
-  Object.assign(order.data, { status: PAYMENT_SUBMITTED, paymentMethod, paymentTransactionId: txn, paymentSenderLast4: last4 });
+  // The coupon's use counts now that the order is real. Best-effort: a coupon
+  // deleted since the quote must not undo a paid order.
+  const couponCode = str(order.data.couponCode).toUpperCase();
+  if (couponCode) {
+    await db
+      .commit([{ op: "update", path: `coupons/${couponCode}`, data: {}, increments: { usedCount: 1 } }])
+      .catch((e) => console.error("coupon count failed", couponCode, e));
+  }
+  Object.assign(order.data, paid);
   return order;
 }
 
