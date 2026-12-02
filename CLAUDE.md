@@ -1477,3 +1477,7 @@ taken from its public preview.
   `res/drawable-nodpi/tiffinbox_logo.jpg` (from `AppIcon/play_store_icon_512.png`)
   on Splash, Login and Role Select instead of the old 🍱 emoji tile. The
   launcher icons already matched `AppIcon/res`. Released as **v1.7.0**.
+- **admin-web McpSettingsCard** no longer has the TiffinBox payment-number
+  field (owner: payments go to the kitchen, avoid questions in the demo).
+  `agentPaymentNumber` stays in the app/server only as the legacy fallback for
+  old orders without `payToBkash`/`payToNagad`.

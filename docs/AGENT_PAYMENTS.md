@@ -16,6 +16,9 @@ The step-by-step story (who does what, in which app) is
 > evidence. The `PaymentSubmitted` state and the Approve / Ask again / Reject
 > buttons remain only for orders paid with app versions from before this.
 > The sections below about TiffinBox's own number describe those old orders.
+> Since v1.7.0 admin-web no longer shows or edits that number (App Settings ->
+> AI agents); old orders without kitchen numbers still fall back to the saved
+> value or the default.
 
 ## Why it works this way
 

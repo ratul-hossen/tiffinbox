@@ -25,6 +25,9 @@ Profile and Favorites, and the real TiffinBox logo on the opening screens.
 - **Profile**: a header card with your initial, menus grouped into Account and
   More, and a separate Log out button. **Favorites** uses the same pill toggle.
 - Tabs other than Home show the tab's name as the page title. Home is unchanged.
+- **admin-web App Settings -> AI agents** no longer has the TiffinBox
+  bKash/Nagad number field: agent orders are paid to each kitchen's own number
+  and the chef confirms the payment, so a note says that instead.
 
 ### Fixed
 - **No more purple tints.** Every theme now sets all of its colours itself, so
