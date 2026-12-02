@@ -66,6 +66,7 @@ import com.ratulhossen.tiffinbox.data.firebase.FirestoreSubscriptionRepository
 import com.ratulhossen.tiffinbox.data.model.ChefOrderUi
 import com.ratulhossen.tiffinbox.data.model.ChefVideoUi
 import com.ratulhossen.tiffinbox.data.model.SubscriptionUi
+import com.ratulhossen.tiffinbox.data.model.SubscriptionStatus
 import com.ratulhossen.tiffinbox.data.model.EarningsSummary
 import com.ratulhossen.tiffinbox.domain.DemandForecastEngine
 import com.ratulhossen.tiffinbox.ui.components.Base64Thumbnail
@@ -94,7 +95,9 @@ fun ChefDashboardScreen(
     onOpenDeliveryOption: () -> Unit = {},
     onOpenVerification: () -> Unit = {},
     /** Opens the existing chef<->customer chat thread for an order's customer. */
-    onOpenChat: (String) -> Unit = {}
+    onOpenChat: (String) -> Unit = {},
+    onOpenMealPackages: () -> Unit = {},
+    onOpenPackageSubscribers: () -> Unit = {}
 ) {
     var available by remember { mutableStateOf(true) }
     var orders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
@@ -105,6 +108,9 @@ fun ChefDashboardScreen(
     var earnings by remember { mutableStateOf<EarningsSummary?>(null) }
     var forecastPlates by remember { mutableStateOf<Int?>(null) }
     var subscribers by remember { mutableStateOf<List<SubscriptionUi>>(emptyList()) }
+    // Package plans (meal_packages): payments to check / running, shown on the Meal packages card.
+    var packageToCheck by remember { mutableStateOf(0) }
+    var packageRunning by remember { mutableStateOf(0) }
     var kitchenName by remember { mutableStateOf<String?>(null) }
     var isApproved by remember { mutableStateOf<Boolean?>(null) }
     var isRejected by remember { mutableStateOf(false) }
@@ -190,7 +196,10 @@ fun ChefDashboardScreen(
             activeOrders = FirestoreOrderRepository.getActiveOrders(chefId)
             preOrders = FirestoreOrderRepository.getUpcomingPreOrders(chefId)
             earnings = FirestoreOrderRepository.getEarningsSummary(chefId)
-            subscribers = FirestoreSubscriptionRepository.getChefSubscriptions(chefId)
+            val allSubs = FirestoreSubscriptionRepository.getChefSubscriptions(chefId)
+            subscribers = allSubs.filter { !it.isPackage }
+            packageToCheck = allSubs.count { it.isPackage && it.status == SubscriptionStatus.PAYMENT_SUBMITTED }
+            packageRunning = allSubs.count { it.isPackage && it.status == SubscriptionStatus.ACTIVE }
         }
     }
 
@@ -499,6 +508,14 @@ fun ChefDashboardScreen(
                 com.ratulhossen.tiffinbox.ui.components.UnreadCountBadge(count = unreadChats)
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        MealPackagesEntryCard(
+            toCheck = packageToCheck,
+            running = packageRunning,
+            onOpenPackages = onOpenMealPackages,
+            onOpenSubscribers = onOpenPackageSubscribers
+        )
 
         Spacer(modifier = Modifier.height(14.dp))
         ChefMealPlanConfigCard(
@@ -1316,44 +1333,6 @@ private fun ChefMealPlanConfigCard(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text(
-                    stringResource(R.string.chef_meal_plan_price_range),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = priceMin,
-                        onValueChange = { if (it.all { c -> c.isDigit() }) onPriceMinChange(it) },
-                        label = { Text(stringResource(R.string.chef_meal_plan_price_min)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    Text("—", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = priceMax,
-                        onValueChange = { if (it.all { c -> c.isDigit() }) onPriceMaxChange(it) },
-                        label = { Text(stringResource(R.string.chef_meal_plan_price_max)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                }
-                Text(
-                    stringResource(R.string.chef_meal_plan_price_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
                 // Base Slot Prices (Breakfast, Lunch, Dinner)
                 Text(
                     stringResource(R.string.chef_meal_plan_slot_prices_title),
@@ -1508,7 +1487,7 @@ private fun ChefMealPlanConfigCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SubscriptionPlan.entries.forEach { plan ->
+                    SubscriptionPlan.entries.filter { it != SubscriptionPlan.PACKAGE }.forEach { plan ->
                         val isSelected = selectedPackages.contains(plan.name)
                         FilterChip(
                             selected = isSelected,
@@ -1575,6 +1554,46 @@ private fun ChefMealPlanConfigCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isSaving) "Saving…" else stringResource(R.string.chef_meal_plan_save))
+                }
+            }
+        }
+    }
+}
+
+/** Entry to the chef's own packages and the customers on them (payment checks first). */
+@Composable
+private fun MealPackagesEntryCard(
+    toCheck: Int,
+    running: Int,
+    onOpenPackages: () -> Unit,
+    onOpenSubscribers: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.pkg_entry_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.pkg_entry_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (toCheck > 0) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    stringResource(R.string.pkg_entry_to_check, toCheck),
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenPackages, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pkg_entry_packages))
+                }
+                Button(onClick = onOpenSubscribers, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pkg_entry_subscribers, running + toCheck))
                 }
             }
         }

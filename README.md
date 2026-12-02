@@ -93,7 +93,7 @@ extra plates, but they have **no structured way to reach nearby customers**.
 
 | # | AI feature | How it works | Where |
 |---|---|---|---|
-| 1 | **Agentic ordering (MCP)** | The customer's own AI agent uses 19 TiffinBox tools: search, menus, coupons, quote, order, payment, chat. All prices are computed by our server, and the customer confirms every order in the app. | [`mcp-server/`](mcp-server/) |
+| 1 | **Agentic ordering (MCP)** | The customer's own AI agent uses 22 TiffinBox tools: search, menus, coupons, meal plans, quote, order, payment, chat. All prices are computed by our server, and the customer confirms every order in the app. | [`mcp-server/`](mcp-server/) |
 | 2 | **Recommendation engine** | A logistic-regression model trained on a real food-delivery dataset (Swiggy listings; F1 0.668), plus a kitchen-quality score (Bayesian-smoothed ratings, on-time stars, distance, repeat orders, offers). It runs **on the phone** as plain Kotlin maths: no server, no API cost. | [`ml/`](ml/), `app/.../domain/` |
 | 3 | **Natural-language search** | TF-IDF + logistic regression detects intent ("cheap veg dinner") and re-ranks results, without hiding exact matches. | `app/.../domain/ml/` |
 | 4 | **Demand forecasting for chefs** | Forecasts upcoming demand from the chef's own order history, so they cook the right amount. | `DemandForecastEngine.kt` |
@@ -292,9 +292,9 @@ Details: [`mcp-server/README.md`](mcp-server/README.md) and
 
 | Suite | What it proves | Result |
 |---|---|---|
-| Firestore rules, on the real emulator | Every legitimate write is allowed and every tampered one is refused (orders, payments, refunds, chats, coupons, MCP pairing) | **98 / 98** |
-| MCP server unit tests | Delivery-fee, coupon and rewards maths match the Android app exactly; plus security helpers | **64 / 64** |
-| MCP end-to-end, against the emulator | The real OAuth flow, all 19 tools, payments, idempotency, limits, expiry sweep, disconnect | **104 / 104** |
+| Firestore rules, on the real emulator | Every legitimate write is allowed and every tampered one is refused (orders, payments, refunds, chats, coupons, meal packages and plans, MCP pairing) | **149 / 149** |
+| MCP server unit tests | Delivery-fee, coupon, rewards and meal-package maths match the Android app exactly; plus security helpers | **74 / 74** |
+| MCP end-to-end, against the emulator | The real OAuth flow, all 22 tools, payments, meal plans, idempotency, limits, expiry sweep, disconnect | **121 / 121** |
 | Android | Build, unit tests and release lint | ✅ |
 | CI | Every pull request builds the app and tests the MCP server; every tag builds a signed APK release | ✅ |
 

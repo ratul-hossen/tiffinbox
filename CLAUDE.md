@@ -1402,6 +1402,39 @@ customer is notified of every decision. admin-web Agent Payments adds
 **Payment problems** and **All agent orders** tabs with an `AgentTimeline`
 (evidence for complaints). Tests: firestore-tests 110, mcp vitest 64, e2e 109.
 
+## Chef-made meal packages (2026-12-03, owner)
+
+Owner: the chef decides which packages exist and the discount on bigger ones;
+the admin only sees them. Full workflow: **`docs/MEAL_PACKAGES.md`**.
+- `meal_packages/{id}` (chefId, name, description, durationDays = meal days
+  1-60, daysOfWeek, slots, slotPrices, discountPercent 0-50, basePrice, price,
+  mealsTotal, pricePerMeal, isActive). Maths in `domain/MealPackages.kt`
+  (+ `MealPackagesTest.kt`), ported to `mcp-server/src/mealPlans.ts`; rules
+  `mealPackageOk()` check the numbers add up.
+- Chef: dashboard card **Meal packages** → `ChefMealPackagesScreen` (editor,
+  4 ready-made templates, hide/delete, max 12) and
+  `ChefPackageSubscribersScreen` (Check payment → Accept / Reject with
+  "payment not received" or "can't make it"; Today ticks; Running log;
+  Finished). Removed: the ignored per-meal price slider (SubscribeScreen) and
+  the chef's min/max price inputs.
+- Customer: route `subscribe/{chefId}?pkg=` is now `PackagePickerScreen`
+  (pick package, start day, pay the kitchen's bKash/Nagad, TrxID + last 4 →
+  `Payment Submitted`); the old builder moved to `custom_plan/{chefId}`.
+  Subscriptions carry packageId, deliveryDates, `endsAt`, deliveredSlots
+  ("yyyy-MM-dd|Slot"); Active past `endsAt` = Completed (lazy, chef app writes
+  it). Custom plans also get `endsAt` when the chef confirms in chat.
+  `SubscriptionPlan.PACKAGE` (never rename enum entries). My Subscriptions:
+  search + Running / Waiting / Ended / All, progress and day log. Meal Plans
+  screen lists packages with search, meal/length filters and 4 sorts.
+- Rules: `subscriptions` are now field-scoped (customer creates a package plan
+  only at the package's price as Payment Submitted, may only withdraw while
+  waiting; chef can't change price/TrxID of a package plan).
+- admin-web Subscriptions: **Kitchen packages** view (`MealPackagesView.tsx`)
+  + Customer plans with progress, end date, payment evidence.
+- MCP: `search_meal_plans`, `get_meal_plan` (browse), `list_my_subscriptions`
+  (account) - 22 tools; agents don't buy plans.
+- Tests: firestore-tests 149, mcp vitest 74, e2e 121, app unit tests 42.
+
 ## License + judging README (2026-11-19)
 
 Owner switched the license from "All Rights Reserved" to **GNU AGPL v3**

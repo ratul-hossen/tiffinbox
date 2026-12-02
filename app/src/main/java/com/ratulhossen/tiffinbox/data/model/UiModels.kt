@@ -221,7 +221,9 @@ enum class SubscriptionPlan(val days: Int) {
     WEEKLY(7),
     DAYS_10(10),
     DAYS_15(15),
-    MONTHLY(30)
+    MONTHLY(30),
+    /** A chef-made package (`meal_packages`); its length is SubscriptionUi.durationDays. */
+    PACKAGE(0)
 }
 
 @Composable
@@ -230,7 +232,34 @@ fun SubscriptionPlan.label(): String = when (this) {
     SubscriptionPlan.DAYS_10 -> stringResource(R.string.subscription_plan_days_10)
     SubscriptionPlan.DAYS_15 -> stringResource(R.string.subscription_plan_days_15)
     SubscriptionPlan.MONTHLY -> stringResource(R.string.subscription_plan_monthly)
+    SubscriptionPlan.PACKAGE -> stringResource(R.string.subscription_plan_package)
 }
+
+/**
+ * meal_packages/{id} - a package a chef made: [durationDays] meal days on
+ * [daysOfWeek], each with [slots], at [slotPrices] per meal minus
+ * [discountPercent]. Prices come from domain/MealPackages.kt.
+ */
+data class MealPackageUi(
+    val id: String = "",
+    val chefId: String = "",
+    val kitchenName: String = "",
+    val name: String = "",
+    val description: String = "",
+    val durationDays: Int = 7,
+    val daysOfWeek: List<String> = emptyList(),
+    val slots: List<String> = emptyList(),
+    val slotPrices: Map<String, Int> = emptyMap(),
+    val discountPercent: Int = 0,
+    val basePrice: Int = 0,
+    val price: Int = 0,
+    val mealsTotal: Int = 0,
+    val pricePerMeal: Int = 0,
+    val isActive: Boolean = true,
+    val sortOrder: Int = 0,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
 
 /** "Breakfast", "Lunch", "Dinner", or "Both" (Lunch+Dinner). */
 object MealType {
@@ -263,8 +292,43 @@ data class SubscriptionUi(
     val scheduleSummary: String = "",
     val isApprovedByChef: Boolean = true,
     val isCustomSchedule: Boolean = false,
-    val status: String = "Active"
-)
+    val status: String = "Active",
+    // Chef-made package subscriptions (blank / empty for older custom plans).
+    val packageId: String = "",
+    val packageName: String = "",
+    val durationDays: Int = 0,
+    val slots: List<String> = emptyList(),
+    val daysOfWeek: List<String> = emptyList(),
+    val discountPercent: Int = 0,
+    val basePrice: Int = 0,
+    val mealsTotal: Int = 0,
+    val startDate: String = "",
+    val deliveryDates: List<String> = emptyList(),
+    /** End of the last delivery day; after it the plan is Completed. 0 = no end recorded. */
+    val endsAt: Long = 0L,
+    /** "yyyy-MM-dd|Slot" for every meal the chef marked delivered. */
+    val deliveredSlots: List<String> = emptyList(),
+    val paymentSenderLast4: String = "",
+    val paymentSubmittedAt: Long = 0L,
+    val payTo: String = "",
+    val paymentConfirmedByChefAt: Long = 0L,
+    val cancelReason: String = "",
+    val chefCancelNote: String = ""
+) {
+    val isPackage: Boolean get() = packageId.isNotBlank()
+    val deliveredCount: Int get() = deliveredSlots.size
+    val totalMealsInPlan: Int get() = if (mealsTotal > 0) mealsTotal else 0
+}
+
+/** Subscription statuses. Older docs also use "Pending Chef Approval". */
+object SubscriptionStatus {
+    const val PAYMENT_SUBMITTED = "Payment Submitted"
+    const val PENDING_APPROVAL = "Pending Chef Approval"
+    const val ACTIVE = "Active"
+    const val COMPLETED = "Completed"
+    const val CANCELLED = "Cancelled"
+    const val PAYMENT_NOT_RECEIVED = "payment_not_received"
+}
 
 data class ChefOrderUi(
     val id: String,

@@ -129,8 +129,9 @@ the bKash/Nagad SMS and compare it with what the chef saw.
   order (refunds go through support), or set prices. Every price comes from
   the server.
 
-The 19 tools: `search_kitchens`, `get_menu`, `get_meal`,
+The 22 tools: `search_kitchens`, `get_menu`, `get_meal`,
 `get_delivery_quote`, `list_my_addresses`, `find_coupons`, `list_areas`,
+`search_meal_plans`, `get_meal_plan`, `list_my_subscriptions`,
 `get_my_profile`, `get_my_rewards`, `list_my_orders`, `get_order_status`,
 `list_my_notifications`, `list_my_chats`, `read_chat`,
 `send_message_to_kitchen`, `prepare_order`, `place_order`, `submit_payment`,
