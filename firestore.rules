@@ -295,6 +295,24 @@ service cloud.firestore {
         (!cancellingPaid && !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(["refundStatus", "refundAmount", "refundReason"]));
     }
+    // The chef checks an AI agent order's payment in their own bKash/Nagad
+    // app (the customer paid the kitchen's number directly), then either
+    // accepts it - stamping paymentConfirmedByChefAt as the record - or
+    // cancels it as "payment_not_received": no refund (no money arrived),
+    // plates back, an optional note for the customer and admin-web.
+    function chefAgentDecisionOk() {
+      let d = request.resource.data;
+      let keys = d.diff(resource.data).affectedKeys();
+      return resource.data.get("source", "") == "agent" && resource.data.status == "Placed" && (
+        (d.status == "Accepted" && keys.hasOnly(["status", "paymentConfirmedByChefAt"]) &&
+          d.get("paymentConfirmedByChefAt", 0) is int &&
+          d.paymentConfirmedByChefAt >= request.time.toMillis() - 300000 &&
+          d.paymentConfirmedByChefAt <= request.time.toMillis() + 300000) ||
+        (d.status == "Cancelled" && d.get("cancelReason", "") == "payment_not_received" &&
+          keys.hasOnly(["status", "cancelReason", "cancelledAt", "platesRestored", "chefCancelNote"]) &&
+          (!("chefCancelNote" in d) || (d.chefCancelNote is string && d.chefCancelNote.size() <= 300)))
+      );
+    }
     // The customer confirms their agent's order inside its 15-minute window
     // (+1 min clock slack) and gets at most an hour (+1 min) to pay.
     function agentConfirmOk() {
@@ -308,12 +326,28 @@ service cloud.firestore {
     // Paying from the app: the TrxID is claimed in payment_txn_ids in the same
     // batch, so one TrxID can never pay for two orders. The customer gives the
     // TrxID, the method and the last 4 digits of the number they paid from,
-    // until payBy + 30 min (PAYMENT_GRACE).
+    // until payBy + 30 min (PAYMENT_GRACE). Submitting the payment places the
+    // order ("Placed", paymentVerifiedBy "auto", placedAt + paymentVerifiedAt
+    // = now) - no admin approval (owner, 2026-12-02). "PaymentSubmitted" is
+    // still accepted from app versions released before that change.
+    function agentPaymentPlacedOk() {
+      let d = request.resource.data;
+      return d.status == "Placed" &&
+        d.diff(resource.data).affectedKeys().hasOnly(["status", "paymentMethod", "paymentTransactionId", "paymentSenderLast4", "paymentSubmittedAt", "paymentSubmittedVia", "placedAt", "paymentVerifiedAt", "paymentVerifiedBy"]) &&
+        d.get("paymentVerifiedBy", "") == "auto" &&
+        d.get("placedAt", 0) is int && d.get("paymentVerifiedAt", 0) is int &&
+        d.placedAt >= request.time.toMillis() - 300000 && d.placedAt <= request.time.toMillis() + 300000 &&
+        d.paymentVerifiedAt == d.placedAt;
+    }
+    function agentPaymentLegacyOk() {
+      let d = request.resource.data;
+      return d.status == "PaymentSubmitted" &&
+        d.diff(resource.data).affectedKeys().hasOnly(["status", "paymentMethod", "paymentTransactionId", "paymentSenderLast4", "paymentSubmittedAt", "paymentSubmittedVia"]);
+    }
     function agentPaymentOk(orderId) {
       let d = request.resource.data;
       return resource.data.get("source", "") == "agent" &&
-        resource.data.status == "AwaitingPayment" && d.status == "PaymentSubmitted" &&
-        d.diff(resource.data).affectedKeys().hasOnly(["status", "paymentMethod", "paymentTransactionId", "paymentSenderLast4", "paymentSubmittedAt", "paymentSubmittedVia"]) &&
+        resource.data.status == "AwaitingPayment" && (agentPaymentPlacedOk() || agentPaymentLegacyOk()) &&
         d.paymentMethod in ["BKASH", "NAGAD"] &&
         d.paymentTransactionId is string && d.paymentTransactionId.matches("^[A-Z0-9]{8,12}$") &&
         d.get("paymentSenderLast4", "") is string && d.get("paymentSenderLast4", "").matches("^[0-9]{4}$") &&
@@ -332,6 +366,7 @@ service cloud.firestore {
       ));
       allow update: if isAdmin() ||
         (isSignedIn() && resource.data.customerId == request.auth.uid && (agentConfirmOk() || agentPaymentOk(orderId))) ||
+        (isSignedIn() && isOrderChef() && chefAgentDecisionOk()) ||
         (isSignedIn() && orderStatusKeysOnly() && refundRuleOk() && (
         // Customer cancels an agent order that isn't paid yet (or it timed out).
         (resource.data.customerId == request.auth.uid &&
@@ -350,7 +385,7 @@ service cloud.firestore {
             (request.resource.data.cancelReason == "auto_expired" &&
               request.time.toMillis() - resource.data.get("placedAt", 0) > 43200000)
           )) ||
-        // The chef can't touch an agent order before TiffinBox has verified its payment.
+        // The chef can't touch an agent order before its payment is submitted.
         (isOrderChef() && !agentPending(resource.data.status)) ||
         (resource.data.get("deliveryPartnerId", "") == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]))
@@ -372,7 +407,10 @@ service cloud.firestore {
         request.resource.data.get("senderLast4", "").matches("^[0-9]{4}$") &&
         getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get("paymentSenderLast4", "") == request.resource.data.senderLast4 &&
         getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerId == request.auth.uid &&
-        getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == "PaymentSubmitted" &&
+        // Only while that order is being paid in this same batch: it was
+        // AwaitingPayment and is now Placed (or PaymentSubmitted, older apps).
+        get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == "AwaitingPayment" &&
+        getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status in ["Placed", "PaymentSubmitted"] &&
         txnKey == request.resource.data.method + "_" +
           getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.paymentTransactionId;
       allow update: if false;
@@ -425,24 +463,113 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // subscriptions/{subscriptionId} — a customer's recurring meal plan
-    // with a chef (see data/firebase/FirestoreSubscriptionRepository.kt).
-    // Added for the admin-web panel; lets the owning customer and admins
-    // manage it (admins can also force-cancel from admin-web).
+    // meal_packages/{packageId} — the packages each chef makes for their own
+    // kitchen (app: FirestoreMealPackageRepository.kt, docs/MEAL_PACKAGES.md).
+    // Public catalog like meals. Only the kitchen's chef (or an admin) writes,
+    // and the numbers must add up: basePrice = days x the chosen slots'
+    // prices, price = basePrice minus the chef's discount (0-50 %, +-1 taka
+    // rounding), mealsTotal = days x slots.
+    function chefOwnsKitchen(chefId) {
+      return isSignedIn() && chefId is string && chefId != "" &&
+        exists(/databases/$(database)/documents/chefs/$(chefId)) &&
+        get(/databases/$(database)/documents/chefs/$(chefId)).data.userId == request.auth.uid;
+    }
+    function mealPackageOk() {
+      let d = request.resource.data;
+      let p = d.slotPrices;
+      let dayPrice = p.get("Breakfast", 0) + p.get("Lunch", 0) + p.get("Dinner", 0);
+      return d.keys().hasOnly(["chefId", "kitchenName", "name", "description", "durationDays", "daysOfWeek",
+          "slots", "slotPrices", "discountPercent", "basePrice", "price", "mealsTotal", "pricePerMeal",
+          "isActive", "sortOrder", "createdAt", "updatedAt"]) &&
+        d.name is string && d.name.size() > 0 && d.name.size() <= 60 &&
+        d.get("description", "") is string && d.get("description", "").size() <= 300 &&
+        d.durationDays is int && d.durationDays >= 1 && d.durationDays <= 60 &&
+        d.daysOfWeek is list && d.daysOfWeek.size() >= 1 && d.daysOfWeek.size() <= 7 &&
+        d.daysOfWeek.hasOnly(["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]) &&
+        d.slots is list && d.slots.size() >= 1 && d.slots.size() <= 3 &&
+        d.slots.hasOnly(["Breakfast", "Lunch", "Dinner"]) &&
+        p is map && p.keys().hasOnly(d.slots) && p.size() == d.slots.size() &&
+        p.get("Breakfast", 1) is int && p.get("Lunch", 1) is int && p.get("Dinner", 1) is int &&
+        p.get("Breakfast", 1) >= 1 && p.get("Lunch", 1) >= 1 && p.get("Dinner", 1) >= 1 &&
+        p.get("Breakfast", 1) <= 2000 && p.get("Lunch", 1) <= 2000 && p.get("Dinner", 1) <= 2000 &&
+        d.discountPercent is int && d.discountPercent >= 0 && d.discountPercent <= 50 &&
+        d.basePrice is int && d.basePrice == d.durationDays * dayPrice &&
+        d.price is int && d.price >= 1 && d.price <= d.basePrice &&
+        d.price * 100 >= d.basePrice * (100 - d.discountPercent) - 100 &&
+        d.price * 100 <= d.basePrice * (100 - d.discountPercent) + 100 &&
+        d.mealsTotal is int && d.mealsTotal == d.durationDays * d.slots.size() &&
+        d.isActive is bool;
+    }
+    match /meal_packages/{packageId} {
+      allow read: if true;
+      allow create: if isAdmin() || (chefOwnsKitchen(request.resource.data.chefId) && mealPackageOk());
+      allow update: if isAdmin() || (chefOwnsKitchen(resource.data.chefId) &&
+        request.resource.data.chefId == resource.data.chefId && mealPackageOk());
+      allow delete: if isAdmin() || chefOwnsKitchen(resource.data.chefId);
+    }
+
+    // subscriptions/{subscriptionId} — a customer's meal plan with a chef
+    // (FirestoreSubscriptionRepository.kt, docs/MEAL_PACKAGES.md).
+    //  - Package plan: the customer creates it as "Payment Submitted" for a
+    //    live package of that kitchen, at exactly the package's price, with a
+    //    TrxID; the chef checks the money in their own bKash/Nagad and accepts
+    //    (Active) or cancels it; the chef ticks deliveries; Completed at the end.
+    //  - Custom plan (older flow): created "Pending Chef Approval", the chef
+    //    confirms the payment in chat.
+    //  - The customer may only withdraw a plan the chef hasn't accepted yet.
+    //  - The chef can't change what was bought or paid on a package plan.
+    function isSubChef() {
+      return isSignedIn() && (resource.data.chefId == request.auth.uid ||
+        (resource.data.chefId != "" && exists(/databases/$(database)/documents/chefs/$(resource.data.chefId)) &&
+         get(/databases/$(database)/documents/chefs/$(resource.data.chefId)).data.userId == request.auth.uid));
+    }
+    function packageSubCreateOk() {
+      let d = request.resource.data;
+      let pkgPath = /databases/$(database)/documents/meal_packages/$(d.packageId);
+      let pkg = get(pkgPath).data;
+      return d.packageId is string && exists(pkgPath) &&
+        pkg.isActive == true && pkg.chefId == d.chefId &&
+        d.totalPrice == pkg.price && d.mealsTotal == pkg.mealsTotal &&
+        d.durationDays == pkg.durationDays && d.slots == pkg.slots &&
+        d.status == "Payment Submitted" && d.isActive == false && d.isApprovedByChef == false &&
+        d.paymentTransactionId is string && d.paymentTransactionId.matches("^[A-Z0-9]{8,12}$") &&
+        d.paymentSenderLast4 is string && d.paymentSenderLast4.matches("^[0-9]{4}$") &&
+        d.paymentMethod in ["BKASH", "NAGAD"] &&
+        d.deliveredSlots is list && d.deliveredSlots.size() == 0 &&
+        d.deliveryDates is list && d.deliveryDates.size() == pkg.durationDays &&
+        !d.keys().hasAny(["paymentConfirmedByChefAt", "cancelReason", "completedAt"]);
+    }
+    function customSubCreateOk() {
+      let d = request.resource.data;
+      return d.get("packageId", "") == "" &&
+        d.status == "Pending Chef Approval" && d.isActive == false;
+    }
+    function customerWithdrawOk() {
+      return resource.data.customerId == request.auth.uid &&
+        resource.data.status in ["Payment Submitted", "Pending Chef Approval"] &&
+        request.resource.data.status == "Cancelled" &&
+        request.resource.data.isActive == false &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["status", "isActive", "cancelReason", "cancelledAt"]);
+    }
+    function chefSubUpdateOk() {
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      let isPkg = resource.data.get("packageId", "") != "";
+      return keys.hasOnly(["status", "isActive", "isApprovedByChef", "paymentConfirmedByChefAt", "cancelReason",
+          "chefCancelNote", "cancelledAt", "deliveredSlots", "lastDeliveredAt", "completedAt",
+          "paymentTransactionId", "paymentMethod", "startDate", "endsAt"]) &&
+        request.resource.data.status in ["Payment Submitted", "Pending Chef Approval", "Active", "Completed", "Cancelled"] &&
+        (!isPkg || !keys.hasAny(["paymentTransactionId", "paymentMethod", "startDate", "endsAt"])) &&
+        (!isPkg || request.resource.data.get("deliveredSlots", []).size() <= resource.data.get("mealsTotal", 0));
+    }
     match /subscriptions/{subscriptionId} {
-      allow read: if isAdmin() || (isSignedIn() && (
-        resource.data.customerId == request.auth.uid ||
-        resource.data.chefId == request.auth.uid ||
-        (resource.data.chefId != "" && exists(/databases/$(database)/documents/chefs/$(resource.data.chefId)) &&
-         get(/databases/$(database)/documents/chefs/$(resource.data.chefId)).data.userId == request.auth.uid)
-      ));
-      allow create: if isAdmin() || (isSignedIn() && request.resource.data.customerId == request.auth.uid);
-      allow update: if isAdmin() || (isSignedIn() && (
-        resource.data.customerId == request.auth.uid ||
-        resource.data.chefId == request.auth.uid ||
-        (resource.data.chefId != "" && exists(/databases/$(database)/documents/chefs/$(resource.data.chefId)) &&
-         get(/databases/$(database)/documents/chefs/$(resource.data.chefId)).data.userId == request.auth.uid)
-      ));
+      allow read: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid) || isSubChef();
+      allow create: if isAdmin() || (isSignedIn() && request.resource.data.customerId == request.auth.uid &&
+        (customSubCreateOk() || packageSubCreateOk()));
+      allow update: if isAdmin() ||
+        (isSignedIn() && customerWithdrawOk()) ||
+        (isSubChef() && request.resource.data.customerId == resource.data.customerId &&
+         request.resource.data.chefId == resource.data.chefId && chefSubUpdateOk());
       allow delete: if isAdmin();
     }
 

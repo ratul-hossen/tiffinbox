@@ -1,7 +1,11 @@
 package com.ratulhossen.tiffinbox.data.firebase
 
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.ratulhossen.tiffinbox.data.model.MealPackageUi
 import com.ratulhossen.tiffinbox.data.model.MealType
+import com.ratulhossen.tiffinbox.data.model.SubscriptionStatus
+import com.ratulhossen.tiffinbox.domain.MealPackages
 import com.ratulhossen.tiffinbox.data.model.SubscriptionPlan
 import com.ratulhossen.tiffinbox.data.model.SubscriptionUi
 import android.util.Log
@@ -149,7 +153,16 @@ object FirestoreSubscriptionRepository {
             if (paymentMethod.isNotBlank()) {
                 subUpdates["paymentMethod"] = paymentMethod
             }
-            db.collection("subscriptions").document(subscriptionId).update(subUpdates).await()
+            // Custom plans end too: the plan's length counted from today (Dhaka).
+            val subRef = db.collection("subscriptions").document(subscriptionId)
+            val planDays = subRef.get().await().getString("plan")
+                ?.let { name -> SubscriptionPlan.entries.find { it.name == name }?.days } ?: 0
+            if (planDays > 0) {
+                val dates = MealPackages.deliveryDates(System.currentTimeMillis(), planDays, MealPackages.WEEKDAYS)
+                subUpdates["startDate"] = dates.first()
+                subUpdates["endsAt"] = MealPackages.endOfDayMillis(dates.last())
+            }
+            subRef.update(subUpdates).await()
 
             // Find linked order and update status to "Accepted" & "Paid" so it counts in revenue
             val orderSnap = db.collection("orders")
@@ -175,6 +188,200 @@ object FirestoreSubscriptionRepository {
         }
     }
 
+    /**
+     * Subscribes the signed-in customer to a chef-made package. The customer
+     * has already sent [MealPackageUi.price] by bKash/Nagad to the kitchen's
+     * own number ([payTo]); the plan waits in "Payment Submitted" until the
+     * chef finds the money in their own app and accepts it (same idea as agent
+     * orders, docs/MEAL_PACKAGES.md). Returns the subscription id.
+     */
+    suspend fun subscribeToPackage(
+        pkg: MealPackageUi,
+        chefName: String,
+        startMillis: Long,
+        deliveryAddress: String,
+        customerPhone: String,
+        paymentMethod: String,
+        payTo: String,
+        transactionId: String,
+        senderLast4: String
+    ): String? {
+        return try {
+            val customerId = FirebaseAuthRepository.currentUser?.uid ?: return null
+            val profile = FirestoreUserRepository.getProfile(customerId)
+            val dates = MealPackages.deliveryDates(startMillis, pkg.durationDays, pkg.daysOfWeek)
+            if (dates.isEmpty()) return null
+            val now = System.currentTimeMillis()
+            val slotsText = pkg.slots.joinToString("+")
+            val trx = transactionId.trim().uppercase()
+            val kitchen = chefName.ifBlank { pkg.kitchenName }
+            val data = hashMapOf<String, Any>(
+                "customerId" to customerId,
+                "customerName" to profile?.name.orEmpty(),
+                "customerPhone" to customerPhone.ifBlank { profile?.phoneNumber.orEmpty() },
+                "deliveryAddress" to deliveryAddress.ifBlank { profile?.address.orEmpty() },
+                "chefId" to pkg.chefId,
+                "chefName" to kitchen,
+                "plan" to SubscriptionPlan.PACKAGE.name,
+                "packageId" to pkg.id,
+                "packageName" to pkg.name,
+                "durationDays" to pkg.durationDays,
+                "slots" to pkg.slots,
+                "daysOfWeek" to pkg.daysOfWeek,
+                "mealsPerWeek" to pkg.slots.size * pkg.daysOfWeek.size,
+                "mealType" to slotsText,
+                "mealsTotal" to pkg.mealsTotal,
+                "basePrice" to pkg.basePrice,
+                "discountPercent" to pkg.discountPercent,
+                "pricePerMeal" to pkg.pricePerMeal,
+                "totalPrice" to pkg.price,
+                "scheduleSummary" to "${MealPackages.weekdaysSummary(pkg.daysOfWeek)}: $slotsText",
+                "startDate" to dates.first(),
+                "deliveryDates" to dates,
+                "endsAt" to MealPackages.endOfDayMillis(dates.last()),
+                "deliveredSlots" to emptyList<String>(),
+                "paymentMethod" to paymentMethod,
+                "paymentTransactionId" to trx,
+                "paymentSenderLast4" to senderLast4.trim(),
+                "paymentSubmittedAt" to now,
+                "payTo" to payTo,
+                "startedAt" to now,
+                "isActive" to false,
+                "isApprovedByChef" to false,
+                "isCustomSchedule" to false,
+                "status" to SubscriptionStatus.PAYMENT_SUBMITTED
+            )
+            val ref = db.collection("subscriptions").add(data).await()
+            val methodName = if (paymentMethod == "NAGAD") "Nagad" else "bKash"
+            val who = profile?.name.orEmpty().ifBlank { "একজন কাস্টমার" }
+            FirestoreNotificationRepository.addNotification(
+                pkg.chefId,
+                "নতুন মিল প্যাকেজ - পেমেন্ট মিলিয়ে নিন",
+                "$who “${pkg.name}” নিয়েছেন (৳${pkg.price})। $methodName TrxID $trx, " +
+                    "নম্বরের শেষ ৪ ডিজিট ${senderLast4.trim()}। আপনার $methodName অ্যাপে মিলিয়ে Accept করুন।"
+            )
+            FirestoreChatRepository.sendMessage(
+                chatId = FirestoreChatRepository.chatId(customerId, pkg.chefId),
+                customerId = customerId,
+                chefId = pkg.chefId,
+                chefName = kitchen,
+                senderId = customerId,
+                text = "📦 মিল প্যাকেজ নিয়েছি: ${pkg.name}\n" +
+                    "${pkg.durationDays} দিন · $slotsText · ${MealPackages.weekdaysSummary(pkg.daysOfWeek)}\n" +
+                    "শুরু ${dates.first()}, শেষ ${dates.last()}\n" +
+                    "৳${pkg.price} পাঠিয়েছি ($methodName, TrxID $trx)"
+            )
+            ref.id
+        } catch (e: Exception) {
+            Log.e("SubscriptionRepo", "subscribeToPackage failed", e)
+            null
+        }
+    }
+
+    /** Chef found the package payment in their own bKash/Nagad: the plan starts. */
+    suspend fun acceptPackagePayment(sub: SubscriptionUi): Boolean = try {
+        db.collection("subscriptions").document(sub.id).update(
+            mapOf(
+                "status" to SubscriptionStatus.ACTIVE,
+                "isActive" to true,
+                "isApprovedByChef" to true,
+                "paymentConfirmedByChefAt" to System.currentTimeMillis()
+            )
+        ).await()
+        FirestoreNotificationRepository.addNotification(
+            sub.customerId,
+            "মিল প্যাকেজ চালু হয়েছে ✅",
+            "${sub.chefName} আপনার পেমেন্ট পেয়েছেন। “${sub.packageName}” শুরু ${sub.startDate}, শেষ ${sub.deliveryDates.lastOrNull().orEmpty()}।"
+        )
+        true
+    } catch (e: Exception) {
+        Log.e("SubscriptionRepo", "acceptPackagePayment failed", e)
+        false
+    }
+
+    /**
+     * Chef cancels a package plan. [noPayment] = the money never arrived
+     * (no refund); otherwise the kitchen owes the customer the money back.
+     */
+    suspend fun rejectPackage(sub: SubscriptionUi, noPayment: Boolean, note: String): Boolean = try {
+        val reason = if (noPayment) SubscriptionStatus.PAYMENT_NOT_RECEIVED else "chef_cancelled"
+        db.collection("subscriptions").document(sub.id).update(
+            mapOf(
+                "status" to SubscriptionStatus.CANCELLED,
+                "isActive" to false,
+                "cancelReason" to reason,
+                "chefCancelNote" to note.trim().take(200),
+                "cancelledAt" to System.currentTimeMillis()
+            )
+        ).await()
+        val noteText = if (note.isNotBlank()) " শেফের নোট: ${note.trim()}" else ""
+        val body = if (noPayment) {
+            "${sub.chefName} আপনার পেমেন্ট (TrxID ${sub.paymentTransactionId}) খুঁজে পাননি, তাই “${sub.packageName}” বাতিল হয়েছে।$noteText ভুল মনে হলে চ্যাটে বা সাপোর্টে জানান।"
+        } else {
+            "${sub.chefName} “${sub.packageName}” বাতিল করেছেন। আপনার টাকা কিচেন ফেরত দেবে।$noteText"
+        }
+        FirestoreNotificationRepository.addNotification(sub.customerId, "মিল প্যাকেজ বাতিল", body)
+        true
+    } catch (e: Exception) {
+        Log.e("SubscriptionRepo", "rejectPackage failed", e)
+        false
+    }
+
+    /**
+     * Chef ticks (or unticks) one meal of a package as delivered. When the
+     * last meal is ticked the plan is Completed. The customer is notified.
+     */
+    suspend fun setDelivered(sub: SubscriptionUi, date: String, slot: String, delivered: Boolean): Boolean = try {
+        val key = MealPackages.slotKey(date, slot)
+        val ref = db.collection("subscriptions").document(sub.id)
+        if (delivered) {
+            val nowDelivered = (sub.deliveredSlots + key).distinct().size
+            val updates = mutableMapOf<String, Any>(
+                "deliveredSlots" to FieldValue.arrayUnion(key),
+                "lastDeliveredAt" to System.currentTimeMillis()
+            )
+            val done = sub.totalMealsInPlan > 0 && nowDelivered >= sub.totalMealsInPlan
+            if (done) {
+                updates["status"] = SubscriptionStatus.COMPLETED
+                updates["isActive"] = false
+                updates["completedAt"] = System.currentTimeMillis()
+            }
+            ref.update(updates).await()
+            FirestoreNotificationRepository.addNotification(
+                sub.customerId,
+                if (done) "মিল প্যাকেজ শেষ 🎉" else "খাবার পৌঁছে গেছে 🍱",
+                "${sub.chefName}: $date-এর $slot ডেলিভারি হয়েছে ($nowDelivered/${sub.totalMealsInPlan})।"
+            )
+        } else {
+            ref.update("deliveredSlots", FieldValue.arrayRemove(key)).await()
+        }
+        true
+    } catch (e: Exception) {
+        Log.e("SubscriptionRepo", "setDelivered failed", e)
+        false
+    }
+
+    /** The customer withdraws a plan the chef hasn't accepted yet. */
+    suspend fun cancelPendingByCustomer(sub: SubscriptionUi): Boolean = try {
+        db.collection("subscriptions").document(sub.id).update(
+            mapOf(
+                "status" to SubscriptionStatus.CANCELLED,
+                "isActive" to false,
+                "cancelReason" to "customer",
+                "cancelledAt" to System.currentTimeMillis()
+            )
+        ).await()
+        FirestoreNotificationRepository.addNotification(
+            sub.chefId,
+            "মিল প্ল্যান বাতিল",
+            "${sub.customerName.ifBlank { "কাস্টমার" }} “${sub.packageName.ifBlank { sub.plan.name }}” বাতিল করেছেন।"
+        )
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Every plan of the signed-in customer, newest first (cancelled ones too, for history). */
     suspend fun getMySubscriptions(): List<SubscriptionUi> {
         return try {
             val customerId = FirebaseAuthRepository.currentUser?.uid ?: return emptyList()
@@ -184,7 +391,7 @@ object FirestoreSubscriptionRepository {
                 .await()
                 .documents
                 .mapNotNull { it.toSubscriptionUi() }
-                .filter { it.status != "Cancelled" }
+                .sortedByDescending { it.startedAt }
         } catch (e: Exception) {
             emptyList()
         }
@@ -198,9 +405,33 @@ object FirestoreSubscriptionRepository {
                 .await()
                 .documents
                 .mapNotNull { it.toSubscriptionUi() }
-                .filter { it.status != "Cancelled" }
+                .filter { it.status != SubscriptionStatus.CANCELLED }
+                .sortedByDescending { it.startedAt }
+                .also { subs -> subs.forEach { recordCompletion(it) } }
         } catch (e: Exception) {
             emptyList()
+        }
+    }
+
+    /**
+     * No Cloud Functions: the first client that sees an Active plan past its
+     * end date writes "Completed" (toSubscriptionUi already shows it as such).
+     */
+    private fun recordCompletion(sub: SubscriptionUi) {
+        if (sub.status != SubscriptionStatus.COMPLETED || sub.endsAt <= 0L) return
+        try {
+            db.collection("subscriptions").document(sub.id).get().addOnSuccessListener { snap ->
+                if (snap.getString("status") == SubscriptionStatus.ACTIVE) {
+                    snap.reference.update(
+                        mapOf(
+                            "status" to SubscriptionStatus.COMPLETED,
+                            "isActive" to false,
+                            "completedAt" to System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -228,7 +459,11 @@ object FirestoreSubscriptionRepository {
                 .await()
                 .documents
                 .mapNotNull { it.toSubscriptionUi() }
-                .firstOrNull { it.status != "Cancelled" && (it.isActive || !it.isApprovedByChef) }
+                .firstOrNull {
+                    it.status == SubscriptionStatus.ACTIVE ||
+                        it.status == SubscriptionStatus.PAYMENT_SUBMITTED ||
+                        it.status == SubscriptionStatus.PENDING_APPROVAL
+                }
         } catch (e: Exception) {
             null
         }
@@ -259,9 +494,38 @@ object FirestoreSubscriptionRepository {
             scheduleSummary = getString("scheduleSummary").orEmpty(),
             isApprovedByChef = getBoolean("isApprovedByChef") ?: true,
             isCustomSchedule = getBoolean("isCustomSchedule") ?: false,
-            status = getString("status") ?: if (getBoolean("isActive") == false) "Cancelled" else "Active"
+            status = effectiveStatus(
+                getString("status") ?: if (getBoolean("isActive") == false) "Cancelled" else "Active",
+                getLong("endsAt") ?: 0L
+            ),
+            packageId = getString("packageId").orEmpty(),
+            packageName = getString("packageName").orEmpty(),
+            durationDays = (getLong("durationDays") ?: plan.days.toLong()).toInt(),
+            slots = strings("slots"),
+            daysOfWeek = strings("daysOfWeek"),
+            discountPercent = (getLong("discountPercent") ?: 0L).toInt(),
+            basePrice = (getLong("basePrice") ?: 0L).toInt(),
+            mealsTotal = (getLong("mealsTotal") ?: 0L).toInt(),
+            startDate = getString("startDate").orEmpty(),
+            deliveryDates = strings("deliveryDates"),
+            endsAt = getLong("endsAt") ?: 0L,
+            deliveredSlots = strings("deliveredSlots"),
+            paymentSenderLast4 = getString("paymentSenderLast4").orEmpty(),
+            paymentSubmittedAt = getLong("paymentSubmittedAt") ?: 0L,
+            payTo = getString("payTo").orEmpty(),
+            paymentConfirmedByChefAt = getLong("paymentConfirmedByChefAt") ?: 0L,
+            cancelReason = getString("cancelReason").orEmpty(),
+            chefCancelNote = getString("chefCancelNote").orEmpty()
         )
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun com.google.firebase.firestore.DocumentSnapshot.strings(field: String): List<String> =
+        (get(field) as? List<Any?>).orEmpty().filterIsInstance<String>()
+
+    /** An Active plan whose last delivery day is over counts as Completed. */
+    fun effectiveStatus(stored: String, endsAt: Long, now: Long = System.currentTimeMillis()): String =
+        if (stored == SubscriptionStatus.ACTIVE && endsAt > 0L && now > endsAt) SubscriptionStatus.COMPLETED else stored
 
     fun cancelSubscription(subscriptionId: String) {
         try {

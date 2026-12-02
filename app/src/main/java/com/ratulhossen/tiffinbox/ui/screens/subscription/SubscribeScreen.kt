@@ -81,8 +81,9 @@ fun SubscribeScreen(
     // Available package durations configured by chef
     val availablePlans = remember(chef) {
         val allowed = chef?.mealPlanPackages.orEmpty()
-        if (allowed.isEmpty()) SubscriptionPlan.entries
-        else SubscriptionPlan.entries.filter { allowed.contains(it.name) }.ifEmpty { SubscriptionPlan.entries }
+        val legacy = SubscriptionPlan.entries.filter { it != SubscriptionPlan.PACKAGE }
+        if (allowed.isEmpty()) legacy
+        else legacy.filter { allowed.contains(it.name) }.ifEmpty { legacy }
     }
     var plan by remember { mutableStateOf(SubscriptionPlan.WEEKLY) }
     LaunchedEffect(availablePlans) {
@@ -96,20 +97,6 @@ fun SubscribeScreen(
         val list = chef?.mealPlanMealTypes.orEmpty()
         if (list.isEmpty()) listOf(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)
         else list
-    }
-
-    // Price per meal tier / range
-    val minPrice = chef?.mealPlanPricePerMealMin ?: 0
-    val maxPrice = chef?.mealPlanPricePerMealMax ?: 0
-    val hasPriceRange = minPrice > 0 && maxPrice >= minPrice
-    val defaultFallbackPrice = remember(meals) {
-        if (meals.isEmpty()) 100 else meals.map { it.price }.average().toInt().coerceAtLeast(60)
-    }
-
-    var selectedPricePerMeal by remember(minPrice, maxPrice, defaultFallbackPrice) {
-        mutableIntStateOf(
-            if (hasPriceRange) minPrice else defaultFallbackPrice
-        )
     }
 
     // Category price averages from menu dishes as smart fallbacks
@@ -316,37 +303,6 @@ fun SubscribeScreen(
                         label = { Text(option.label()) }
                     )
                 }
-            }
-
-            // Price Per Meal (Chef Range or Default)
-            Spacer(modifier = Modifier.height(20.dp))
-            Text(
-                stringResource(R.string.subscribe_tier_price_label, selectedPricePerMeal),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (hasPriceRange && minPrice < maxPrice) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Chef's price range: ৳$minPrice — ৳$maxPrice / meal. Move the slider to choose your portion tier.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Slider(
-                    value = selectedPricePerMeal.toFloat(),
-                    onValueChange = { selectedPricePerMeal = it.roundToInt() },
-                    valueRange = minPrice.toFloat()..maxPrice.toFloat(),
-                    steps = ((maxPrice - minPrice) / 10).coerceAtLeast(0),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Standard meal rate from this kitchen: ৳$selectedPricePerMeal per meal",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
 
             // Day-wise Schedule Customization

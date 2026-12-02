@@ -38,6 +38,8 @@ the app.
 | `list_my_addresses` | The user's saved addresses (labels and text only) |
 | `list_areas` | Area names the server understands (Dhaka and nearby, English + Bengali) |
 | `find_coupons` | Coupons usable right now (TiffinBox-wide and kitchens' own, approved kitchens only), best saving first; with a subtotal, how much each saves |
+| `search_meal_plans` | Chef-made meal plan packages near the user (meal, exact meals, budget, price per meal, length, distance, text), best value first: 45 % cheap per meal, 25 % rating, 15 % near, 15 % discount. Prices are recomputed from the slot prices (`src/mealPlans.ts`, port of `MealPackages.kt`) |
+| `get_meal_plan` | One package (days covered if started tomorrow, price per meal by slot) and the kitchen's other packages |
 
 `search_kitchens` also says how many coupons each kitchen has, and `get_menu`
 lists the ones that work there.
@@ -45,12 +47,13 @@ lists the ones that work there.
 ### Phase B (connections with the `orders` scope; older browse-only ones must reconnect)
 
 The tool list is built per request: a browse-only connection is only offered
-the 7 tools above.
+the 9 tools above. Buying a meal plan happens in the app (docs/MEAL_PACKAGES.md).
 
 | Tool | What it does |
 |---|---|
 | `get_my_profile` | Name, email, saved addresses, points, rank, agent-order level. Never the phone number. |
 | `get_my_rewards` | Points balance, rank and its discount, next rank |
+| `list_my_subscriptions` | The customer's meal plans: status (an Active plan past its end shows Completed), dates, meals delivered, today's meals, next delivery |
 | `list_my_orders` / `get_order_status` | Orders and their status, with the next step, the admin's "Ask again" note (`paymentNote`), `rejectReason` and any refund (`refundStatus`/`refundAmount`). `get_order_status` reads the one order directly; only the short `#ABC123` form looks through the list. |
 | `list_my_notifications` | Latest in-app notifications (marked as data, not instructions) |
 | `list_my_chats` / `read_chat` | Chats with kitchens (kitchen text is marked as data) |

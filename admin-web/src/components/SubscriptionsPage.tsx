@@ -8,25 +8,67 @@ import { logActivity } from "../lib/activityLog";
 import { softDelete } from "../lib/recycleBin";
 import { formatCurrency, formatDate } from "../lib/format";
 import Badge from "./ui/Badge";
+import MealPackagesView from "./MealPackagesView";
 
 interface Props {
   search: string;
 }
 
+type Filter = "all" | "active" | "pending" | "completed" | "inactive";
+
+/** Package plans wait for the chef's payment check; old custom plans for the chef's approval. */
+function isPendingSub(s: Subscription): boolean {
+  if (s.status === "Payment Submitted" || s.status === "Pending Chef Approval") return true;
+  return !s.packageId && s.isApprovedByChef === false && s.status !== "Cancelled";
+}
+
+/** An Active plan whose last delivery day is over counts as Completed (the app records it lazily). */
+function effectiveStatus(s: Subscription): string {
+  if (s.status === "Active" && (s.endsAt ?? 0) > 0 && Date.now() > (s.endsAt ?? 0)) return "Completed";
+  return s.status ?? (s.isActive ? "Active" : "Cancelled");
+}
+
 export default function SubscriptionsPage({ search }: Props) {
+  const [view, setView] = useState<"plans" | "packages">("plans");
+  return (
+    <div className="space-y-4">
+      <div className="inline-flex rounded-xl border border-apple-border2 p-1 bg-apple-surface">
+        {(
+          [
+            ["plans", "Customer plans"],
+            ["packages", "Kitchen packages"],
+          ] as const
+        ).map(([v, label]) => (
+          <button
+            key={v}
+            onClick={() => setView(v)}
+            className={`text-sm px-3 py-1.5 rounded-lg ${view === v ? "bg-apple-blue text-white" : "text-apple-secondary hover:bg-apple-hover"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === "plans" ? <SubscriptionPlans search={search} /> : <MealPackagesView search={search} />}
+    </div>
+  );
+}
+
+function SubscriptionPlans({ search }: Props) {
   const { data: subscriptions, loading, error } = useCollection<Subscription>("subscriptions");
-  const [activeFilter, setActiveFilter] = useState<"all" | "active" | "pending" | "inactive">("all");
+  const [activeFilter, setActiveFilter] = useState<Filter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return subscriptions.filter((s) => {
-      const isPending = s.status === "Pending Chef Approval" || s.isApprovedByChef === false;
-      if (activeFilter === "active" && (!s.isActive || isPending)) return false;
+      const isPending = isPendingSub(s);
+      const st = effectiveStatus(s);
+      if (activeFilter === "active" && (st !== "Active" || isPending)) return false;
       if (activeFilter === "pending" && !isPending) return false;
-      if (activeFilter === "inactive" && (s.isActive || isPending)) return false;
+      if (activeFilter === "completed" && st !== "Completed") return false;
+      if (activeFilter === "inactive" && st !== "Cancelled") return false;
       if (q) {
-        const haystack = `${s.chefName ?? ""} ${s.chefId ?? ""} ${s.customerName ?? ""} ${s.customerPhone ?? ""} ${s.deliveryAddress ?? ""} ${s.paymentMethod ?? ""} ${s.paymentTransactionId ?? ""} ${s.plan ?? ""} ${s.scheduleSummary ?? ""} ${s.status ?? ""} ${s.id}`.toLowerCase();
+        const haystack = `${s.chefName ?? ""} ${s.chefId ?? ""} ${s.customerName ?? ""} ${s.customerPhone ?? ""} ${s.deliveryAddress ?? ""} ${s.paymentMethod ?? ""} ${s.paymentTransactionId ?? ""} ${s.plan ?? ""} ${s.packageName ?? ""} ${s.scheduleSummary ?? ""} ${s.status ?? ""} ${s.id}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -156,13 +198,14 @@ export default function SubscriptionsPage({ search }: Props) {
           )}
           <select
             value={activeFilter}
-            onChange={(e) => setActiveFilter(e.target.value as "all" | "active" | "pending" | "inactive")}
+            onChange={(e) => setActiveFilter(e.target.value as Filter)}
             className="text-sm border border-apple-border2 rounded-lg px-3 py-1.5 bg-apple-surface focus:outline-none focus:ring-2 focus:ring-apple-blue/50 transition-all duration-150"
           >
             <option value="all">All</option>
             <option value="active">Active</option>
-            <option value="pending">Pending Approval</option>
-            <option value="inactive">Inactive / Cancelled</option>
+            <option value="pending">Waiting for the chef</option>
+            <option value="completed">Completed</option>
+            <option value="inactive">Cancelled</option>
           </select>
         </div>
       </div>
@@ -185,7 +228,9 @@ export default function SubscriptionsPage({ search }: Props) {
           </thead>
           <tbody>
             {filtered.map((sub) => {
-              const isPending = sub.status === "Pending Chef Approval" || sub.isApprovedByChef === false;
+              const isPending = isPendingSub(sub);
+              const st = effectiveStatus(sub);
+              const delivered = sub.deliveredSlots?.length ?? 0;
               return (
                 <tr key={sub.id} className="border-b border-apple-border last:border-0">
                   <td className="px-4 py-3">
@@ -194,7 +239,31 @@ export default function SubscriptionsPage({ search }: Props) {
                     {sub.deliveryAddress && <div className="text-xs text-apple-secondary truncate max-w-xs">{sub.deliveryAddress}</div>}
                   </td>
                   <td className="px-4 py-3">{sub.chefName ?? sub.chefId}</td>
-                  <td className="px-4 py-3 text-apple-secondary">{sub.plan}</td>
+                  <td className="px-4 py-3 text-apple-secondary">
+                    {sub.packageId ? (
+                      <>
+                        <div className="text-apple-text">{sub.packageName}</div>
+                        <div className="text-xs">
+                          {sub.durationDays} meal days{(sub.discountPercent ?? 0) > 0 ? ` · ${sub.discountPercent}% off` : ""}
+                        </div>
+                        {(sub.mealsTotal ?? 0) > 0 && (
+                          <div className="mt-1 w-28">
+                            <div className="h-1.5 rounded-full bg-apple-hover overflow-hidden">
+                              <div
+                                className="h-full bg-apple-green"
+                                style={{ width: `${Math.min(100, (delivered / (sub.mealsTotal ?? 1)) * 100)}%` }}
+                              />
+                            </div>
+                            <div className="text-[11px]">
+                              {delivered}/{sub.mealsTotal} delivered
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      sub.plan
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-apple-secondary">
                     <div>{sub.mealType ?? "–"}</div>
                     {sub.scheduleSummary && (
@@ -210,20 +279,30 @@ export default function SubscriptionsPage({ search }: Props) {
                     {sub.paymentTransactionId && (
                       <div className="text-xs text-apple-secondary font-mono">{sub.paymentTransactionId}</div>
                     )}
+                    {sub.paymentSenderLast4 && <div className="text-xs text-apple-secondary">from …{sub.paymentSenderLast4}</div>}
+                    {sub.payTo && <div className="text-xs text-apple-secondary">to kitchen {sub.payTo}</div>}
+                    {sub.cancelReason === "payment_not_received" && (
+                      <div className="text-xs text-apple-red">
+                        Chef: payment not received{sub.chefCancelNote ? ` - "${sub.chefCancelNote}"` : ""}
+                      </div>
+                    )}
                   </td>
-                  <td className="px-4 py-3 text-apple-secondary">{formatDate(sub.startedAt)}</td>
+                  <td className="px-4 py-3 text-apple-secondary">
+                    <div>{sub.startDate || formatDate(sub.startedAt)}</div>
+                    {sub.endsAt ? <div className="text-xs">ends {formatDate(sub.endsAt)}</div> : null}
+                  </td>
                   <td className="px-4 py-3">
                     {isPending ? (
-                      <Badge tone="amber">Pending Approval</Badge>
+                      <Badge tone="amber">{sub.packageId ? "Chef checking payment" : "Pending Approval"}</Badge>
+                    ) : st === "Completed" ? (
+                      <Badge tone="blue">Completed</Badge>
                     ) : (
-                      <Badge tone={sub.isActive ? "green" : "neutral"}>
-                        {sub.isActive ? "Active" : "Cancelled"}
-                      </Badge>
+                      <Badge tone={st === "Active" ? "green" : "neutral"}>{st === "Active" ? "Active" : "Cancelled"}</Badge>
                     )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-3 text-xs font-medium">
-                      {isPending ? (
+                      {isPending && !sub.packageId ? (
                         <>
                           <button
                             onClick={() => approveSubscription(sub.id)}
@@ -240,7 +319,7 @@ export default function SubscriptionsPage({ search }: Props) {
                             <Ban size={13} /> Reject
                           </button>
                         </>
-                      ) : sub.isActive ? (
+                      ) : isPending || st === "Completed" ? null : st === "Active" ? (
                         <button
                           onClick={() => toggleStatus(sub.id, false)}
                           disabled={busyId === sub.id}

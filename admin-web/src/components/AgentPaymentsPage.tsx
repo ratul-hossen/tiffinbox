@@ -13,18 +13,24 @@ import StatCard from "./StatCard";
 /**
  * AI agent orders (mcp-server) are prepaid: the customer sends money by
  * bKash/Nagad to TiffinBox's number and gives the TrxID, the method and the
- * last 4 digits of the number they paid from. Nothing reaches the kitchen
- * until an admin finds that payment in the TiffinBox bKash/Nagad app/SMS.
- * The contract (states, fields, windows) is docs/AGENT_PAYMENTS.md.
- *  - Approve: transaction, still PaymentSubmitted -> "Placed"; coupon use is
- *    counted; an overpayment is recorded as a refund due.
- *  - Ask again: back to AwaitingPayment with a note and a new payBy; the
- *    TrxID claim is deleted so the customer can submit it again.
- *  - Reject: no money found -> cancelled, plates back, the TrxID stays claimed.
+ * last 4 digits of the number they paid from. Since 2026-12-02 (owner) the
+ * money goes to the KITCHEN's own bKash/Nagad and that submission places the
+ * order (paymentVerifiedBy "auto"); the CHEF checks the payment in their own
+ * app and accepts (paymentConfirmedByChefAt) or cancels as
+ * "payment_not_received". This page only TRACKS and keeps the evidence:
+ *  - Paid today: every agent order paid today, live.
+ *  - Payment problems: orders the chef cancelled because the money never
+ *    arrived, with the full timeline for a customer's complaint.
+ *  - All agent orders: the same timeline for any agent order (search by
+ *    TrxID, phone, name or order id).
+ *  - Waiting on customer: not confirmed / not paid yet.
  *  - Refunds due: money owed back -> Mark refunded with the refund TrxID.
+ *  - Check payment: only orders paid with an older app version still sit in
+ *    PaymentSubmitted; Approve / Ask again / Reject handle those.
+ * The contract (states, fields, windows) is docs/AGENT_PAYMENTS.md.
  * The chef is paid by TiffinBox separately, outside the app.
  */
-type Tab = "verify" | "waiting" | "refunds" | "verified";
+type Tab = "verify" | "waiting" | "refunds" | "verified" | "problems" | "all";
 type Msg = { ok: boolean; text: string } | null;
 
 const TRX_RE = /^[A-Z0-9]{8,12}$/;
@@ -59,7 +65,7 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
   const { data: orders, loading } = useCollection<Order>("orders");
   const { data: chefs } = useCollection<Chef>("chefs");
   const { data: coupons } = useCollection<Coupon>("coupons");
-  const [tab, setTab] = useState<Tab>("verify");
+  const [tab, setTab] = useState<Tab>("verified");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<Msg>(null);
   const [now, setNow] = useState(Date.now());
@@ -109,6 +115,12 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
       .some((v) => String(v).toLowerCase().includes(q));
 
   const toVerifyAll = agentOrders.filter((o) => o.status === "PaymentSubmitted");
+  const problemsAll = agentOrders.filter((o) => o.cancelReason === "payment_not_received" || o.cancelReason === "payment_rejected");
+  const problems = problemsAll.filter(matches).sort((a, b) => (b.cancelledAt ?? 0) - (a.cancelledAt ?? 0));
+  const allAgent = agentOrders
+    .filter(matches)
+    .sort((a, b) => (b.paymentSubmittedAt ?? b.placedAt ?? 0) - (a.paymentSubmittedAt ?? a.placedAt ?? 0))
+    .slice(0, 100);
   const refundsAll = orders.filter((o) => o.refundStatus === "due");
   const today = startOfToday();
   const verifiedTodayAll = agentOrders.filter((o) => (o.paymentVerifiedAt ?? 0) >= today);
@@ -353,12 +365,21 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
   }
 
   const tabs: [Tab, string][] = [
-    ["verify", `Check payment (${toVerifyAll.length})`],
+    ["verified", `Paid today (${verifiedTodayAll.length})`],
     ["waiting", `Waiting on customer (${waitingAll.length})`],
+    ["problems", `Payment problems (${problemsAll.length})`],
     ["refunds", `Refunds due (${refundsAll.length})`],
-    ["verified", `Verified today (${verifiedTodayAll.length})`],
+    ["all", "All agent orders"],
+    // Legacy: only orders paid with an app from before direct placement.
+    ...(toVerifyAll.length > 0 || tab === "verify" ? [["verify", `Check payment - old app (${toVerifyAll.length})`] as [Tab, string]] : []),
   ];
-  const list = tab === "verify" ? toVerify : tab === "waiting" ? waiting : tab === "refunds" ? refunds : verifiedToday;
+  const list =
+    tab === "verify" ? toVerify
+    : tab === "waiting" ? waiting
+    : tab === "refunds" ? refunds
+    : tab === "problems" ? problems
+    : tab === "all" ? allAgent
+    : verifiedToday;
 
   const inputClass =
     "text-sm border border-apple-border2 rounded-lg px-3 py-2 bg-apple-surface focus:outline-none focus:ring-2 focus:ring-apple-blue/50";
@@ -367,12 +388,12 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard
-          label="To check"
-          value={toVerifyAll.length}
-          caption={`${formatCurrency(sum(toVerifyAll, (o) => o.totalPrice ?? 0))} waiting for you`}
+          label="Waiting on customer"
+          value={waitingAll.length}
+          caption="not confirmed or not paid yet"
         />
         <StatCard
-          label="Verified today"
+          label="Paid today"
           value={formatCurrency(sum(verifiedTodayAll, (o) => o.paymentAmountReceived ?? o.totalPrice ?? 0))}
           caption={`${verifiedTodayAll.length} payments`}
         />
@@ -403,9 +424,22 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
           sender's last 4 digits and the time, then Approve. Never approve a payment you can't see.
         </p>
       )}
+      {tab === "verified" && (
+        <p className="text-sm text-apple-secondary">
+          The customer pays the kitchen's own bKash/Nagad and the order goes to the kitchen at once. The chef checks the
+          money in their own app, then accepts or cancels it as "payment not received". Nothing to approve here.
+        </p>
+      )}
+      {(tab === "problems" || tab === "all") && (
+        <p className="text-sm text-apple-secondary">
+          Evidence for a customer's complaint: who ordered, when they confirmed, what they said they paid and to which
+          number, and what the chef did. Search by TrxID, phone, name or order id.
+        </p>
+      )}
       {tab === "refunds" && (
         <p className="text-sm text-apple-secondary">
-          Send the money back to the customer's number by bKash/Nagad, then enter that refund's TrxID here.
+          The customer paid the kitchen, so the kitchen sends the money back (bKash/Nagad to the customer's number). Once it's
+          done, enter that refund's TrxID here. Older orders paid to TiffinBox's number are refunded by TiffinBox.
         </p>
       )}
       {message && <p className={`text-sm ${message.ok ? "text-apple-green" : "text-apple-red"}`}>{message.text}</p>}
@@ -599,11 +633,15 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
                   </div>
                 )}
 
+                {(tab === "problems" || tab === "all") && <AgentTimeline o={o} />}
+
                 {tab === "verified" && (
                   <div className="text-xs text-apple-secondary">
-                    {methodName(o.paymentMethod)} <span className="font-mono">{o.paymentTransactionId}</span> · received{" "}
-                    {formatCurrency(o.paymentAmountReceived ?? o.totalPrice ?? 0)} · verified {formatDateTime(o.paymentVerifiedAt)} by{" "}
-                    {o.paymentVerifiedBy ?? "–"} · now <span className="font-medium">{o.status}</span>
+                    {methodName(o.paymentMethod)} <span className="font-mono">{o.paymentTransactionId}</span>
+                    {o.paymentSenderLast4 ? ` from …${o.paymentSenderLast4}` : ""} ·{" "}
+                    {formatCurrency(o.paymentAmountReceived ?? o.totalPrice ?? 0)} · paid {formatDateTime(o.paymentVerifiedAt)}
+                    {o.paymentVerifiedBy === "auto" ? " · sent to the kitchen automatically" : ` · approved by ${o.paymentVerifiedBy ?? "–"}`}
+                    {" "}· now <span className="font-medium">{o.status}</span>
                     {o.refundStatus ? ` · refund ${o.refundStatus}` : ""}
                   </div>
                 )}
@@ -672,6 +710,50 @@ export default function AgentPaymentsPage({ search }: { search: string }) {
         Every approve / ask again / reject / refund is recorded in the Activity Log with your email ({auth.currentUser?.email}).
       </p>
     </div>
+  );
+}
+
+/** The recorded steps of one agent order, oldest first - the evidence when a customer complains. */
+function AgentTimeline({ o }: { o: Order }) {
+  const method = methodName(o.paymentMethod);
+  const payTo = o.paymentMethod === "NAGAD" ? o.payToNagad : o.payToBkash;
+  const CONFIRM_WINDOW_MS = 15 * 60 * 1000;
+  const rows: [string, number | undefined, string][] = [
+    ["Ordered by the AI agent", o.confirmBy ? o.confirmBy - CONFIRM_WINDOW_MS : undefined, o.agentClientName || "AI agent"],
+    ["Customer tapped Confirm in the app", o.confirmedAt, ""],
+    [
+      "Customer submitted the payment",
+      o.paymentSubmittedAt,
+      o.paymentTransactionId
+        ? `${method} TrxID ${o.paymentTransactionId}` +
+          (o.paymentSenderLast4 ? ` from …${o.paymentSenderLast4}` : "") +
+          ` · ৳${o.totalPrice ?? 0}` +
+          (payTo ? ` → kitchen's ${method} ${payTo}` : "") +
+          (o.paymentSubmittedVia ? ` · via ${o.paymentSubmittedVia}` : "")
+        : "",
+    ],
+    ["Chef found the money and accepted", o.paymentConfirmedByChefAt, ""],
+    [
+      o.cancelReason === "payment_not_received" ? "Chef: payment not received - cancelled" : `Cancelled (${o.cancelReason ?? "-"})`,
+      o.status === "Cancelled" ? o.cancelledAt : undefined,
+      o.chefCancelNote ? `Chef's note: "${o.chefCancelNote}"` : o.rejectReason ?? "",
+    ],
+  ];
+  return (
+    <ol className="text-xs space-y-1 border-l border-apple-border2 pl-3">
+      {rows
+        .filter(([, at]) => !!at)
+        .map(([label, at, detail]) => (
+          <li key={label}>
+            <span className="text-apple-secondary">{formatDateTime(at)}</span> · <span className="font-medium">{label}</span>
+            {detail ? <span className="text-apple-secondary"> · {detail}</span> : null}
+          </li>
+        ))}
+      <li>
+        Now: <span className="font-medium">{o.status}</span>
+        {o.refundStatus ? ` · refund ${o.refundStatus}${o.refundAmount ? ` ৳${o.refundAmount}` : ""}` : ""}
+      </li>
+    </ol>
   );
 }
 

@@ -20,6 +20,7 @@ const cust = env.authenticatedContext(CUST).firestore();
 const chef = env.authenticatedContext(CHEF_UID).firestore();
 const admin = env.authenticatedContext(ADMIN).firestore();
 const anon = env.unauthenticatedContext().firestore();
+const other = env.authenticatedContext("someOtherChefUid").firestore();
 
 // Exactly the shape FirestoreOrderRepository.placeOrder writes.
 const order = (over = {}) => ({
@@ -139,9 +140,14 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, "orders", "g1"), agentOrder({ status: "AwaitingPayment", payBy: now - 10 * 60000 }));
   await setDoc(doc(db, "orders", "g2"), agentOrder({ status: "AwaitingPayment", payBy: now - 31 * 60000 }));
   await setDoc(doc(db, "orders", "g3"), agentOrder({ status: "AwaitingPayment", payBy: now - 10 * 60000 }));
+  await setDoc(doc(db, "orders", "L1"), agentOrder({ status: "AwaitingPayment", payBy: now + 3600000 }));
+  await setDoc(doc(db, "orders", "x1"), agentOrder({ status: "AwaitingPayment", payBy: now + 3600000 }));
   // Paid (admin-verified) agent orders waiting for the chef.
   const paid = (over) => agentOrder({ status: "Placed", placedAt: now - 60000, paymentMethod: "BKASH", paymentVerifiedAt: now - 60000, ...over });
   await setDoc(doc(db, "orders", "p1"), paid());
+  await setDoc(doc(db, "orders", "c1"), paid({ paymentVerifiedBy: "auto" }));
+  await setDoc(doc(db, "orders", "c2"), paid({ paymentVerifiedBy: "auto" }));
+  await setDoc(doc(db, "orders", "c3"), paid({ paymentVerifiedBy: "auto" }));
   await setDoc(doc(db, "orders", "p2"), paid({ refundStatus: "due", refundAmount: 15, refundReason: "overpaid" }));
   await setDoc(doc(db, "orders", "p3"), paid({ placedAt: now - 13 * 3600000, paymentVerifiedAt: now - 13 * 3600000 }));
   await setDoc(doc(db, "orders", "n2"), order({ placedAt: now - 13 * 3600000 }));
@@ -158,19 +164,35 @@ await t("the customer can't skip payment and mark it Placed", () =>
 
 // The app's submit: TrxID + method + last 4 digits of the sender's number, claimed in payment_txn_ids in one batch.
 // last4 / claimLast4 = null leaves that field out.
-const pay = (db, id, method, txn, claimTxn = true, claimFor = id, last4 = "5678", claimLast4 = last4) => {
+// Paying places the order at once (no admin approval); legacy = the old
+// PaymentSubmitted write from app versions before that change. [extra]
+// overrides fields of the order update.
+const pay = (db, id, method, txn, claimTxn = true, claimFor = id, last4 = "5678", claimLast4 = last4, legacy = false, extra = {}) => {
   const b = writeBatch(db);
   if (claimTxn) {
     const claim = { orderId: claimFor, customerId: CUST, method, createdAt: Date.now() };
     if (claimLast4 !== null) claim.senderLast4 = claimLast4;
     b.set(doc(db, "payment_txn_ids", `${method}_${txn}`), claim);
   }
-  const upd = { status: "PaymentSubmitted", paymentMethod: method, paymentTransactionId: txn, paymentSubmittedAt: Date.now(), paymentSubmittedVia: "app" };
+  const at = Date.now();
+  const upd = legacy
+    ? { status: "PaymentSubmitted", paymentMethod: method, paymentTransactionId: txn, paymentSubmittedAt: at, paymentSubmittedVia: "app" }
+    : { status: "Placed", placedAt: at, paymentVerifiedAt: at, paymentVerifiedBy: "auto", paymentMethod: method, paymentTransactionId: txn, paymentSubmittedAt: at, paymentSubmittedVia: "app" };
   if (last4 !== null) upd.paymentSenderLast4 = last4;
+  Object.assign(upd, extra);
   b.update(doc(db, "orders", id), upd);
   return b.commit();
 };
-await t("customer submits a bKash TrxID from the app", () => assertSucceeds(pay(cust, "a3", "BKASH", "TRX1234567")));
+await t("customer submits a bKash TrxID from the app and the order is Placed", () => assertSucceeds(pay(cust, "a3", "BKASH", "TRX1234567")));
+await t("…the chef can then accept it straight away (no admin step)", () => assertSucceeds(updateDoc(doc(chef, "orders", "a3"), { status: "Accepted" })));
+await t("an older app's PaymentSubmitted write is still accepted", () =>
+  assertSucceeds(pay(cust, "L1", "BKASH", "TRXLEGACY1", true, "L1", "5678", "5678", true)));
+await t("paying can't claim an admin verified it", () =>
+  assertFails(pay(cust, "x1", "BKASH", "TRXFAKEADM", true, "x1", "5678", "5678", false, { paymentVerifiedBy: "admin@x" })));
+await t("paying can't backdate placedAt", () =>
+  assertFails(pay(cust, "x1", "BKASH", "TRXBACKDT1", true, "x1", "5678", "5678", false, { placedAt: Date.now() - 86400000, paymentVerifiedAt: Date.now() - 86400000 })));
+await t("paying can't write other fields (e.g. totalPrice)", () =>
+  assertFails(pay(cust, "x1", "BKASH", "TRXTOTAL01", true, "x1", "5678", "5678", false, { totalPrice: 1 })));
 await t("the same TrxID can't pay for a second order", () => assertFails(pay(cust, "a4", "BKASH", "TRX1234567")));
 await t("a TrxID without claiming it in payment_txn_ids", () => assertFails(pay(cust, "a4", "NAGAD", "NGD7654321", false)));
 await t("a malformed TrxID", () => assertFails(pay(cust, "a4", "NAGAD", "bad-id")));
@@ -196,6 +218,22 @@ await t("the customer may still cancel during the grace period", () =>
   assertSucceeds(updateDoc(doc(cust, "orders", "g3"), { status: "Cancelled", cancelReason: "customer", cancelledAt: Date.now() })));
 await t("customer can't read another person's TrxID claims", () =>
   assertFails(getDoc(doc(chef, "payment_txn_ids", "BKASH_TRX1234567"))));
+
+// The chef checks the agent order's payment in their own bKash/Nagad app.
+await t("chef accepts a paid agent order, stamping that they found the money", () =>
+  assertSucceeds(updateDoc(doc(chef, "orders", "c1"), { status: "Accepted", paymentConfirmedByChefAt: Date.now() })));
+await t("…the stamp can't be backdated", () =>
+  assertFails(updateDoc(doc(chef, "orders", "c3"), { status: "Accepted", paymentConfirmedByChefAt: Date.now() - 86400000 })));
+await t("…and 'payment not received' isn't possible once accepted", () =>
+  assertFails(updateDoc(doc(chef, "orders", "c1"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now() })));
+await t("chef cancels as 'payment not received' with a note and no refund", () =>
+  assertSucceeds(updateDoc(doc(chef, "orders", "c2"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now(), chefCancelNote: "This TrxID isn't in my bKash" })));
+await t("the customer can't cancel their paid order as 'payment not received'", () =>
+  assertFails(updateDoc(doc(cust, "orders", "c3"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now() })));
+await t("another chef can't do it either", () =>
+  assertFails(updateDoc(doc(other, "orders", "c3"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now() })));
+await t("an over-long note is refused", () =>
+  assertFails(updateDoc(doc(chef, "orders", "c3"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now(), chefCancelNote: "x".repeat(301) })));
 
 await t("customer cancels an unpaid agent order and plates go back", () => {
   const b = writeBatch(cust);
@@ -257,6 +295,87 @@ await t("a participant still sends messages", () =>
 await t("an outsider can't read the thread", () => assertFails(getDoc(doc(anon, "chats", `${CUST}_${CHEF_UID}`))));
 await t("an outsider can't post into it", () =>
   assertFails(setDoc(doc(env.authenticatedContext("stranger").firestore(), "chats", `${CUST}_${CHEF_UID}`, "messages", "m2"), { senderId: "stranger", text: "x" })));
+
+console.log("\n--- meal_packages: the chef makes their own packages ---");
+// Exactly what FirestoreMealPackageRepository.save writes: 15 days x (120 + 100) = 3300, 10 % off = 2970.
+const pkg = (over = {}) => ({
+  chefId: CHEF, kitchenName: "K", name: "Two weeks L+D", description: "",
+  durationDays: 15, daysOfWeek: ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu"], slots: ["Lunch", "Dinner"],
+  slotPrices: { Lunch: 120, Dinner: 100 }, discountPercent: 10, basePrice: 3300, price: 2970,
+  mealsTotal: 30, pricePerMeal: 99, isActive: true, sortOrder: 0, createdAt: Date.now(), updatedAt: Date.now(),
+  ...over,
+});
+await t("chef creates a package for their kitchen", () => assertSucceeds(setDoc(doc(chef, "meal_packages", "p1"), pkg())));
+await t("anyone (signed out too) reads packages", () => assertSucceeds(getDoc(doc(anon, "meal_packages", "p1"))));
+await t("chef hides it", () => assertSucceeds(updateDoc(doc(chef, "meal_packages", "p1"), { isActive: false, updatedAt: Date.now() })));
+await t("chef shows it again", () => assertSucceeds(updateDoc(doc(chef, "meal_packages", "p1"), { isActive: true, updatedAt: Date.now() })));
+await t("a package for another kitchen is refused", () => assertFails(setDoc(doc(other, "meal_packages", "p2"), pkg())));
+await t("a price that doesn't match the discount is refused", () => assertFails(setDoc(doc(chef, "meal_packages", "p3"), pkg({ price: 100 }))));
+await t("a base price that doesn't add up is refused", () => assertFails(setDoc(doc(chef, "meal_packages", "p4"), pkg({ basePrice: 9999, price: 8999 }))));
+await t("a discount above 50 % is refused", () => assertFails(setDoc(doc(chef, "meal_packages", "p5"), pkg({ discountPercent: 60, price: 1320 }))));
+await t("a slot that isn't Breakfast/Lunch/Dinner is refused", () =>
+  assertFails(setDoc(doc(chef, "meal_packages", "p6"), pkg({ slots: ["Lunch", "Snack"], slotPrices: { Lunch: 120, Snack: 100 } }))));
+await t("a wrong meal count is refused", () => assertFails(setDoc(doc(chef, "meal_packages", "p7"), pkg({ mealsTotal: 15 }))));
+await t("more than 60 days is refused", () => assertFails(setDoc(doc(chef, "meal_packages", "p8"), pkg({ durationDays: 90, basePrice: 19800, price: 17820, mealsTotal: 180 }))));
+await t("the chef can't move a package to another kitchen", () => assertFails(updateDoc(doc(chef, "meal_packages", "p1"), { chefId: "chefX" })));
+await t("a customer can't edit a package", () => assertFails(updateDoc(doc(cust, "meal_packages", "p1"), { isActive: false })));
+await t("admin can edit any package", () => assertSucceeds(updateDoc(doc(admin, "meal_packages", "p1"), { isActive: true })));
+
+console.log("\n--- subscriptions: buying a package, the chef checks the payment ---");
+const dates15 = Array.from({ length: 15 }, (_, i) => `2026-12-${String(i + 5).padStart(2, "0")}`);
+// Exactly what FirestoreSubscriptionRepository.subscribeToPackage writes.
+const pkgSub = (over = {}) => ({
+  customerId: CUST, customerName: "C", customerPhone: "017", deliveryAddress: "Ashulia",
+  chefId: CHEF, chefName: "K", plan: "PACKAGE", packageId: "p1", packageName: "Two weeks L+D",
+  durationDays: 15, slots: ["Lunch", "Dinner"], daysOfWeek: ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu"],
+  mealsPerWeek: 12, mealType: "Lunch+Dinner", mealsTotal: 30, basePrice: 3300, discountPercent: 10,
+  pricePerMeal: 99, totalPrice: 2970, scheduleSummary: "Sat-Thu: Lunch+Dinner",
+  startDate: dates15[0], deliveryDates: dates15, endsAt: Date.now() + 20 * 86400000, deliveredSlots: [],
+  paymentMethod: "BKASH", paymentTransactionId: "ABC123XYZ9", paymentSenderLast4: "5678",
+  paymentSubmittedAt: Date.now(), payTo: "01711111111", startedAt: Date.now(),
+  isActive: false, isApprovedByChef: false, isCustomSchedule: false, status: "Payment Submitted",
+  ...over,
+});
+await t("customer buys a package at its price", () => assertSucceeds(setDoc(doc(cust, "subscriptions", "s1"), pkgSub())));
+await t("…not at a lower price", () => assertFails(setDoc(doc(cust, "subscriptions", "s2"), pkgSub({ totalPrice: 100 }))));
+await t("…not already Active", () => assertFails(setDoc(doc(cust, "subscriptions", "s3"), pkgSub({ status: "Active", isActive: true }))));
+await t("…not without a TrxID", () => assertFails(setDoc(doc(cust, "subscriptions", "s4"), pkgSub({ paymentTransactionId: "" }))));
+await t("…not with more meals than the package", () => assertFails(setDoc(doc(cust, "subscriptions", "s5"), pkgSub({ mealsTotal: 60 }))));
+await t("…not for a package of another kitchen", () => assertFails(setDoc(doc(cust, "subscriptions", "s6"), pkgSub({ chefId: "chefX" }))));
+await t("…not with deliveries already ticked", () => assertFails(setDoc(doc(cust, "subscriptions", "s7"), pkgSub({ deliveredSlots: ["2026-12-05|Lunch"] }))));
+await t("…not for someone else", () => assertFails(setDoc(doc(cust, "subscriptions", "s8"), pkgSub({ customerId: "victim" }))));
+await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "meal_packages", "pHidden"), pkg({ isActive: false })));
+await t("…not a hidden package", () => assertFails(setDoc(doc(cust, "subscriptions", "s9"), pkgSub({ packageId: "pHidden" }))));
+await t("an old-style custom plan request still works", () =>
+  assertSucceeds(setDoc(doc(cust, "subscriptions", "c1"), { customerId: CUST, chefId: CHEF, chefName: "K", plan: "WEEKLY", mealsPerWeek: 12, mealType: "Both", pricePerMeal: 100, totalPrice: 1200, status: "Pending Chef Approval", isActive: false, isApprovedByChef: false, isCustomSchedule: true, startedAt: Date.now() })));
+await t("the customer can't make themselves Active", () =>
+  assertFails(updateDoc(doc(cust, "subscriptions", "s1"), { status: "Active", isActive: true, isApprovedByChef: true })));
+await t("the customer can't tick their own deliveries", () =>
+  assertFails(updateDoc(doc(cust, "subscriptions", "s1"), { deliveredSlots: ["2026-12-05|Lunch"] })));
+await t("the chef reads the plan", () => assertSucceeds(getDoc(doc(chef, "subscriptions", "s1"))));
+await t("another chef can't read it", () => assertFails(getDoc(doc(other, "subscriptions", "s1"))));
+await t("the chef can't change the price", () => assertFails(updateDoc(doc(chef, "subscriptions", "s1"), { totalPrice: 5000 })));
+await t("the chef can't change the TrxID on a package plan", () =>
+  assertFails(updateDoc(doc(chef, "subscriptions", "s1"), { paymentTransactionId: "OTHER12345" })));
+await t("the chef accepts after finding the money", () =>
+  assertSucceeds(updateDoc(doc(chef, "subscriptions", "s1"), { status: "Active", isActive: true, isApprovedByChef: true, paymentConfirmedByChefAt: Date.now() })));
+await t("once Active the customer can't withdraw it", () =>
+  assertFails(updateDoc(doc(cust, "subscriptions", "s1"), { status: "Cancelled", isActive: false, cancelReason: "customer", cancelledAt: Date.now() })));
+await t("the chef ticks a delivery", () =>
+  assertSucceeds(updateDoc(doc(chef, "subscriptions", "s1"), { deliveredSlots: ["2026-12-05|Lunch"], lastDeliveredAt: Date.now() })));
+await t("the chef can't tick more meals than the plan has", () =>
+  assertFails(updateDoc(doc(chef, "subscriptions", "s1"), { deliveredSlots: Array.from({ length: 31 }, (_, i) => `d${i}|Lunch`) })));
+await t("the chef completes the plan", () =>
+  assertSucceeds(updateDoc(doc(chef, "subscriptions", "s1"), { status: "Completed", isActive: false, completedAt: Date.now() })));
+await setDoc(doc(cust, "subscriptions", "s10"), pkgSub());
+await t("the chef cancels: payment not received", () =>
+  assertSucceeds(updateDoc(doc(chef, "subscriptions", "s10"), { status: "Cancelled", isActive: false, cancelReason: "payment_not_received", chefCancelNote: "not in my bKash", cancelledAt: Date.now() })));
+await setDoc(doc(cust, "subscriptions", "s11"), pkgSub());
+await t("the customer withdraws before the chef accepts", () =>
+  assertSucceeds(updateDoc(doc(cust, "subscriptions", "s11"), { status: "Cancelled", isActive: false, cancelReason: "customer", cancelledAt: Date.now() })));
+await t("the chef approves an old custom plan in chat (with dates)", () =>
+  assertSucceeds(updateDoc(doc(chef, "subscriptions", "c1"), { status: "Active", isActive: true, isApprovedByChef: true, paymentTransactionId: "TRX9", paymentMethod: "bKash", startDate: "2026-12-05", endsAt: Date.now() + 7 * 86400000 })));
+await t("admin force-cancels", () => assertSucceeds(updateDoc(doc(admin, "subscriptions", "c1"), { status: "Cancelled", isActive: false })));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 await env.cleanup();

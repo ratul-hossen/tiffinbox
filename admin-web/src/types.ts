@@ -213,8 +213,18 @@ export interface Order {
   mealQuantities?: Record<string, number>;
   platesReserved?: boolean;
   platesRestored?: boolean;
-  // AI agent orders (mcp-server): prepaid by bKash/Nagad to TiffinBox, verified here.
+  // AI agent orders (mcp-server): prepaid by bKash/Nagad straight to the
+  // kitchen's own number; the chef checks it (docs/AGENT_PAYMENTS.md).
   source?: "agent" | string;
+  /** The kitchen's numbers the customer was told to pay (copied when the order was placed). */
+  payToBkash?: string;
+  payToNagad?: string;
+  /** When the customer tapped Confirm in the app. */
+  confirmedAt?: number;
+  /** When the chef said they found the money in their bKash/Nagad and accepted. */
+  paymentConfirmedByChefAt?: number;
+  /** The chef's note when cancelling as "payment_not_received". */
+  chefCancelNote?: string;
   agentClientName?: string;
   customerName?: string;
   customerPhone?: string;
@@ -383,7 +393,53 @@ export interface Subscription {
   scheduleSummary?: string;
   isApprovedByChef?: boolean;
   isCustomSchedule?: boolean;
+  /** "Payment Submitted" | "Pending Chef Approval" | "Active" | "Completed" | "Cancelled" */
   status?: string;
+  // Chef-made package plans (meal_packages) - docs/MEAL_PACKAGES.md
+  packageId?: string;
+  packageName?: string;
+  durationDays?: number;
+  slots?: string[];
+  daysOfWeek?: string[];
+  discountPercent?: number;
+  basePrice?: number;
+  mealsTotal?: number;
+  startDate?: string;
+  deliveryDates?: string[];
+  endsAt?: number;
+  deliveredSlots?: string[];
+  paymentSenderLast4?: string;
+  paymentSubmittedAt?: number;
+  payTo?: string;
+  paymentConfirmedByChefAt?: number;
+  cancelReason?: string;
+  chefCancelNote?: string;
+  cancelledAt?: number;
+}
+
+/**
+ * meal_packages/{id} - a package a chef made for their own kitchen: N meal
+ * days on the chosen weekdays, each with the chosen slots, at the chef's
+ * price per meal minus the chef's discount.
+ */
+export interface MealPackage {
+  id: string;
+  chefId?: string;
+  kitchenName?: string;
+  name?: string;
+  description?: string;
+  durationDays?: number;
+  daysOfWeek?: string[];
+  slots?: string[];
+  slotPrices?: Record<string, number>;
+  discountPercent?: number;
+  basePrice?: number;
+  price?: number;
+  mealsTotal?: number;
+  pricePerMeal?: number;
+  isActive?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 /**

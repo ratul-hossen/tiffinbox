@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,6 +66,7 @@ import com.ratulhossen.tiffinbox.data.firebase.FirestoreSubscriptionRepository
 import com.ratulhossen.tiffinbox.data.model.ChefOrderUi
 import com.ratulhossen.tiffinbox.data.model.ChefVideoUi
 import com.ratulhossen.tiffinbox.data.model.SubscriptionUi
+import com.ratulhossen.tiffinbox.data.model.SubscriptionStatus
 import com.ratulhossen.tiffinbox.data.model.EarningsSummary
 import com.ratulhossen.tiffinbox.domain.DemandForecastEngine
 import com.ratulhossen.tiffinbox.ui.components.Base64Thumbnail
@@ -93,15 +95,22 @@ fun ChefDashboardScreen(
     onOpenDeliveryOption: () -> Unit = {},
     onOpenVerification: () -> Unit = {},
     /** Opens the existing chef<->customer chat thread for an order's customer. */
-    onOpenChat: (String) -> Unit = {}
+    onOpenChat: (String) -> Unit = {},
+    onOpenMealPackages: () -> Unit = {},
+    onOpenPackageSubscribers: () -> Unit = {}
 ) {
     var available by remember { mutableStateOf(true) }
     var orders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
     var preOrders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
     var activeOrders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
+    // The AI agent order whose Reject dialog is open (payment not found vs. can't make it).
+    var rejectingAgentOrder by remember { mutableStateOf<ChefOrderUi?>(null) }
     var earnings by remember { mutableStateOf<EarningsSummary?>(null) }
     var forecastPlates by remember { mutableStateOf<Int?>(null) }
     var subscribers by remember { mutableStateOf<List<SubscriptionUi>>(emptyList()) }
+    // Package plans (meal_packages): payments to check / running, shown on the Meal packages card.
+    var packageToCheck by remember { mutableStateOf(0) }
+    var packageRunning by remember { mutableStateOf(0) }
     var kitchenName by remember { mutableStateOf<String?>(null) }
     var isApproved by remember { mutableStateOf<Boolean?>(null) }
     var isRejected by remember { mutableStateOf(false) }
@@ -187,8 +196,24 @@ fun ChefDashboardScreen(
             activeOrders = FirestoreOrderRepository.getActiveOrders(chefId)
             preOrders = FirestoreOrderRepository.getUpcomingPreOrders(chefId)
             earnings = FirestoreOrderRepository.getEarningsSummary(chefId)
-            subscribers = FirestoreSubscriptionRepository.getChefSubscriptions(chefId)
+            val allSubs = FirestoreSubscriptionRepository.getChefSubscriptions(chefId)
+            subscribers = allSubs.filter { !it.isPackage }
+            packageToCheck = allSubs.count { it.isPackage && it.status == SubscriptionStatus.PAYMENT_SUBMITTED }
+            packageRunning = allSubs.count { it.isPackage && it.status == SubscriptionStatus.ACTIVE }
         }
+    }
+
+    // Live order lists: a new order (an AI agent order the moment its payment
+    // is submitted, too) shows up without reopening the dashboard.
+    DisposableEffect(chefId, isApproved) {
+        val registration = if (isApproved == true) {
+            FirestoreOrderRepository.listenChefOrders(chefId) { all ->
+                orders = FirestoreOrderRepository.incomingFrom(all)
+                activeOrders = FirestoreOrderRepository.activeFrom(all)
+                preOrders = FirestoreOrderRepository.upcomingPreOrdersFrom(all)
+            }
+        } else null
+        onDispose { registration?.remove() }
     }
 
     fun respondToOrder(orderId: String, newStatus: String) {
@@ -483,6 +508,14 @@ fun ChefDashboardScreen(
                 com.ratulhossen.tiffinbox.ui.components.UnreadCountBadge(count = unreadChats)
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        MealPackagesEntryCard(
+            toCheck = packageToCheck,
+            running = packageRunning,
+            onOpenPackages = onOpenMealPackages,
+            onOpenSubscribers = onOpenPackageSubscribers
+        )
 
         Spacer(modifier = Modifier.height(14.dp))
         ChefMealPlanConfigCard(
@@ -834,6 +867,8 @@ fun ChefDashboardScreen(
                     if (order.isPaidAgentOrder) {
                         AgentPrepaidBadge()
                         Spacer(modifier = Modifier.height(6.dp))
+                        AgentPaymentCheck(order)
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                     if (order.scheduledFor > 0) {
                         Text(
@@ -886,12 +921,28 @@ fun ChefDashboardScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TiffinButton(onClick = { respondToOrder(order.id, "Accepted") }) {
-                            Text(stringResource(R.string.chef_dashboard_accept_button))
+                    if (order.isPaidAgentOrder) {
+                        // Agent orders: the chef checks the money in their own bKash/Nagad first.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TiffinButton(onClick = {
+                                FirestoreOrderRepository.acceptAgentOrder(order.id, order.customerId)
+                                orders = orders.filterNot { it.id == order.id }
+                                activeOrders = listOf(order.copy(status = "Accepted")) + activeOrders
+                            }) {
+                                Text(stringResource(R.string.chef_agent_accept_paid))
+                            }
+                            OutlinedButton(onClick = { rejectingAgentOrder = order }) {
+                                Text(stringResource(R.string.chef_dashboard_reject_button))
+                            }
                         }
-                        OutlinedButton(onClick = { respondToOrder(order.id, "Cancelled") }) {
-                            Text(stringResource(R.string.chef_dashboard_reject_button))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TiffinButton(onClick = { respondToOrder(order.id, "Accepted") }) {
+                                Text(stringResource(R.string.chef_dashboard_accept_button))
+                            }
+                            OutlinedButton(onClick = { respondToOrder(order.id, "Cancelled") }) {
+                                Text(stringResource(R.string.chef_dashboard_reject_button))
+                            }
                         }
                     }
                 }
@@ -922,6 +973,25 @@ fun ChefDashboardScreen(
                 onChat = { onOpenChat(order.customerId) }
             )
         }
+    }
+
+    rejectingAgentOrder?.let { rejecting ->
+        AgentRejectDialog(
+            order = rejecting,
+            onNoPayment = { note ->
+                rejectingAgentOrder = null
+                orders = orders.filterNot { it.id == rejecting.id }
+                scope.launch {
+                    val ok = FirestoreOrderRepository.rejectAgentOrderNoPayment(rejecting.id, note)
+                    if (!ok) Toast.makeText(context, context.getString(R.string.chef_agent_reject_failed), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCantMake = {
+                rejectingAgentOrder = null
+                respondToOrder(rejecting.id, "Cancelled")
+            },
+            onDismiss = { rejectingAgentOrder = null }
+        )
     }
 
     val screenshotBase64 = viewingScreenshotBase64
@@ -1263,44 +1333,6 @@ private fun ChefMealPlanConfigCard(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text(
-                    stringResource(R.string.chef_meal_plan_price_range),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = priceMin,
-                        onValueChange = { if (it.all { c -> c.isDigit() }) onPriceMinChange(it) },
-                        label = { Text(stringResource(R.string.chef_meal_plan_price_min)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    Text("—", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = priceMax,
-                        onValueChange = { if (it.all { c -> c.isDigit() }) onPriceMaxChange(it) },
-                        label = { Text(stringResource(R.string.chef_meal_plan_price_max)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                }
-                Text(
-                    stringResource(R.string.chef_meal_plan_price_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
                 // Base Slot Prices (Breakfast, Lunch, Dinner)
                 Text(
                     stringResource(R.string.chef_meal_plan_slot_prices_title),
@@ -1455,7 +1487,7 @@ private fun ChefMealPlanConfigCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SubscriptionPlan.entries.forEach { plan ->
+                    SubscriptionPlan.entries.filter { it != SubscriptionPlan.PACKAGE }.forEach { plan ->
                         val isSelected = selectedPackages.contains(plan.name)
                         FilterChip(
                             selected = isSelected,
@@ -1522,6 +1554,46 @@ private fun ChefMealPlanConfigCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isSaving) "Saving…" else stringResource(R.string.chef_meal_plan_save))
+                }
+            }
+        }
+    }
+}
+
+/** Entry to the chef's own packages and the customers on them (payment checks first). */
+@Composable
+private fun MealPackagesEntryCard(
+    toCheck: Int,
+    running: Int,
+    onOpenPackages: () -> Unit,
+    onOpenSubscribers: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.pkg_entry_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.pkg_entry_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (toCheck > 0) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    stringResource(R.string.pkg_entry_to_check, toCheck),
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenPackages, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pkg_entry_packages))
+                }
+                Button(onClick = onOpenSubscribers, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pkg_entry_subscribers, running + toCheck))
                 }
             }
         }
@@ -1639,7 +1711,93 @@ private fun ActiveOrderCard(
     }
 }
 
-/** On a paid AI-agent order: the customer already paid TiffinBox, so the chef must not collect money. */
+/**
+ * What the customer says they paid on an AI agent order, so the chef can find
+ * it in their own bKash/Nagad app before accepting.
+ */
+@Composable
+private fun AgentPaymentCheck(order: ChefOrderUi) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val method = if (order.paymentMethod == "NAGAD") "Nagad" else "bKash"
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.chef_agent_check_title, method), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.chef_agent_check_trx, order.paymentTransactionId),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(order.paymentTransactionId)) }) {
+                    Text(stringResource(R.string.chef_agent_check_copy))
+                }
+            }
+            if (order.paymentSenderLast4.isNotBlank()) {
+                Text(stringResource(R.string.chef_agent_check_from, order.paymentSenderLast4), style = MaterialTheme.typography.bodySmall)
+            }
+            Text(stringResource(R.string.chef_agent_check_amount, order.totalPrice), style = MaterialTheme.typography.bodySmall)
+            if (order.paymentSubmittedAt > 0) {
+                Text(
+                    stringResource(
+                        R.string.chef_agent_check_time,
+                        java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(order.paymentSubmittedAt))
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                stringResource(R.string.chef_agent_check_hint, method),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Reject an AI agent order: either the money never arrived (no refund; the
+ * customer is told why) or the kitchen can't make it (the customer is owed a
+ * refund from the kitchen).
+ */
+@Composable
+private fun AgentRejectDialog(
+    order: ChefOrderUi,
+    onNoPayment: (note: String) -> Unit,
+    onCantMake: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chef_agent_reject_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.chef_agent_reject_body, order.paymentTransactionId), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(300) },
+                    label = { Text(stringResource(R.string.chef_agent_reject_note)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(onClick = { onNoPayment(note) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.chef_agent_reject_no_payment), color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedButton(onClick = onCantMake, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.chef_agent_reject_cant_make))
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.chef_agent_reject_back)) } }
+    )
+}
+
+/** On a paid AI-agent order: the customer already paid the kitchen's own number, so the chef must not collect cash. */
 @Composable
 private fun AgentPrepaidBadge() {
     Surface(

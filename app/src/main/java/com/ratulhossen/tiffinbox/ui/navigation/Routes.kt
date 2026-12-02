@@ -25,7 +25,10 @@ object Routes {
     const val CUSTOMER_CHAT_LIST = "customer_chat_list"
     const val CHEF_CHAT_LIST = "chef_chat_list"
     const val CHEF_CHAT = "chef_chat/{customerId}/{chefId}"
-    const val SUBSCRIBE = "subscribe/{chefId}"
+    const val SUBSCRIBE = "subscribe/{chefId}?pkg={pkg}"
+    const val CUSTOM_PLAN = "custom_plan/{chefId}"
+    const val CHEF_MEAL_PACKAGES = "chef_meal_packages"
+    const val CHEF_PACKAGE_SUBSCRIBERS = "chef_package_subscribers"
     const val MY_SUBSCRIPTIONS = "my_subscriptions"
     const val CHEF_LIST = "chef_list/{sort}"
     const val CHECKOUT = "checkout"
@@ -55,7 +58,9 @@ object Routes {
     fun mealDetail(mealId: String) = "meal_detail/$mealId"
     fun customerChat(chefId: String) = "chat/$chefId"
     fun chefChat(customerId: String, chefId: String) = "chef_chat/$customerId/$chefId"
-    fun subscribe(chefId: String) = "subscribe/$chefId"
+    fun subscribe(chefId: String, packageId: String = "") =
+        if (packageId.isBlank()) "subscribe/$chefId" else "subscribe/$chefId?pkg=$packageId"
+    fun customPlan(chefId: String) = "custom_plan/$chefId"
     fun chefList(sort: String) = "chef_list/$sort"
 }
 

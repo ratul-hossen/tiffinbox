@@ -29,14 +29,18 @@ import java.util.Locale
 val ACTIVE_ORDER_STATUSES = listOf("Accepted", "Cooking", "OutForDelivery")
 
 /**
- * AI agent orders (mcp-server) before TiffinBox has verified their advance
- * payment. They live in the Orders tab's "AI agent orders" section, not in
+ * AI agent orders (mcp-server) before the customer has paid in advance
+ * (PaymentSubmitted only exists on orders paid with app versions from before
+ * payment placed the order directly). They live in the Orders tab's "AI agent orders" section, not in
  * the history, and never count as a chef's order or earnings.
  */
 const val AGENT_AWAITING_CONFIRMATION = "AwaitingConfirmation"
 const val AGENT_AWAITING_PAYMENT = "AwaitingPayment"
 const val AGENT_PAYMENT_SUBMITTED = "PaymentSubmitted"
 val AGENT_PENDING_STATUSES = listOf(AGENT_AWAITING_CONFIRMATION, AGENT_AWAITING_PAYMENT, AGENT_PAYMENT_SUBMITTED)
+
+/** cancelReason when the chef checked their bKash/Nagad and the agent order's money never arrived (no refund). */
+const val CANCEL_PAYMENT_NOT_RECEIVED = "payment_not_received"
 
 /** After confirming, the customer has this long to pay (matches mcp-server LIMITS.paymentWindowMs). */
 const val AGENT_PAYMENT_WINDOW_MS = 60L * 60 * 1000
@@ -70,7 +74,10 @@ data class AgentOrderUi(
     val rankDiscount: Int = 0,
     val estimatedDeliveryMinutes: Int = 0,
     /** The admin's "Ask again" note, shown above the payment form. */
-    val paymentNote: String = ""
+    val paymentNote: String = "",
+    /** The kitchen's own bKash / Nagad numbers the customer pays to (blank = that method isn't taken). */
+    val payToBkash: String = "",
+    val payToNagad: String = ""
 ) {
     val shortId: String get() = id.takeLast(6).uppercase()
 
@@ -154,6 +161,7 @@ object FirestoreOrderRepository {
         ref: DocumentReference,
         reason: String,
         refundReason: String = reason,
+        extra: Map<String, Any> = emptyMap(),
         guard: (DocumentSnapshot) -> Boolean
     ): Task<DocumentSnapshot?> {
         val db = FirebaseFirestore.getInstance()
@@ -166,8 +174,10 @@ object FirestoreOrderRepository {
                 "cancelReason" to reason,
                 "cancelledAt" to System.currentTimeMillis()
             )
+            update.putAll(extra)
             refundAmount = 0L
-            if (snap.isPaidAgentOrder()) {
+            // The chef found no money in their bKash/Nagad: nothing to give back.
+            if (snap.isPaidAgentOrder() && reason != CANCEL_PAYMENT_NOT_RECEIVED) {
                 // An overpayment still owed is part of what goes back (same as admin-web's orderPlates.ts).
                 val alreadyOwed = if (snap.getString("refundStatus") == "due") snap.getLong("refundAmount") ?: 0L else 0L
                 refundAmount = (snap.getLong("totalPrice") ?: 0L) + alreadyOwed
@@ -192,7 +202,7 @@ object FirestoreOrderRepository {
             snap
         }
         task.addOnSuccessListener { snap ->
-            if (snap == null || !snap.isPaidAgentOrder()) return@addOnSuccessListener
+            if (snap == null || !snap.isPaidAgentOrder() || reason == CANCEL_PAYMENT_NOT_RECEIVED) return@addOnSuccessListener
             val customerId = snap.getString("customerId").orEmpty()
             if (customerId.isBlank()) return@addOnSuccessListener
             FirestoreNotificationRepository.addNotification(
@@ -200,7 +210,7 @@ object FirestoreOrderRepository {
                 title = "রিফান্ড আসছে · Refund on the way",
                 body = (if (refundReason == "chef_timeout") "The kitchen didn't accept order #${ref.id.takeLast(6).uppercase()} in time, so it was cancelled. "
                 else "Order #${ref.id.takeLast(6).uppercase()} was cancelled. ") +
-                    "৳$refundAmount will be refunded to the number you paid from."
+                    "The kitchen will send ৳$refundAmount back to the number you paid from."
             )
         }
         return task
@@ -440,37 +450,68 @@ object FirestoreOrderRepository {
                 .get()
                 .await()
                 .documents
-                .map { doc ->
-                    val itemNames = (doc.get("items") as? List<*>)
-                        ?.mapNotNull { (it as? Map<*, *>)?.get("mealName") as? String }
-                        .orEmpty()
-                    ChefOrderUi(
-                        id = doc.id,
-                        customerId = doc.getString("customerId").orEmpty(),
-                        itemsSummary = itemNames.joinToString(", ").ifBlank { "—" },
-                        totalPrice = (doc.getLong("totalPrice") ?: 0L).toInt(),
-                        status = effectiveStatus(doc),
-                        placedAt = doc.getLong("placedAt") ?: 0L,
-                        paymentMethod = doc.getString("paymentMethod").orEmpty(),
-                        paymentTransactionId = doc.getString("paymentTransactionId").orEmpty(),
-                        paymentScreenshotBase64 = doc.getString("paymentScreenshotBase64").orEmpty(),
-                        scheduledFor = doc.getLong("scheduledFor") ?: 0L,
-                        customerName = doc.getString("customerName").orEmpty(),
-                        customerPhone = doc.getString("customerPhone").orEmpty(),
-                        deliveryAddress = doc.getString("deliveryAddress").orEmpty(),
-                        deliveryLatitude = doc.getDouble("deliveryLatitude") ?: 0.0,
-                        deliveryLongitude = doc.getDouble("deliveryLongitude") ?: 0.0,
-                        itemQuantities = (doc.get("items") as? List<*>).orEmpty()
-                            .mapNotNull { it as? Map<*, *> }
-                            .groupBy { it["mealName"] as? String ?: "—" }
-                            .mapValues { (_, rows) -> rows.sumOf { (it["quantity"] as? Number)?.toInt() ?: 0 } },
-                        source = doc.getString("source").orEmpty(),
-                        paymentVerifiedAt = doc.getLong("paymentVerifiedAt") ?: 0L
-                    )
-                }
+                .map { it.toChefOrderUi() }
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    private fun DocumentSnapshot.toChefOrderUi(): ChefOrderUi {
+        val doc = this
+        val itemNames = (doc.get("items") as? List<*>)
+            ?.mapNotNull { (it as? Map<*, *>)?.get("mealName") as? String }
+            .orEmpty()
+        return ChefOrderUi(
+            id = doc.id,
+            customerId = doc.getString("customerId").orEmpty(),
+            itemsSummary = itemNames.joinToString(", ").ifBlank { "—" },
+            totalPrice = (doc.getLong("totalPrice") ?: 0L).toInt(),
+            status = effectiveStatus(doc),
+            placedAt = doc.getLong("placedAt") ?: 0L,
+            paymentMethod = doc.getString("paymentMethod").orEmpty(),
+            paymentTransactionId = doc.getString("paymentTransactionId").orEmpty(),
+            paymentScreenshotBase64 = doc.getString("paymentScreenshotBase64").orEmpty(),
+            scheduledFor = doc.getLong("scheduledFor") ?: 0L,
+            customerName = doc.getString("customerName").orEmpty(),
+            customerPhone = doc.getString("customerPhone").orEmpty(),
+            deliveryAddress = doc.getString("deliveryAddress").orEmpty(),
+            deliveryLatitude = doc.getDouble("deliveryLatitude") ?: 0.0,
+            deliveryLongitude = doc.getDouble("deliveryLongitude") ?: 0.0,
+            itemQuantities = (doc.get("items") as? List<*>).orEmpty()
+                .mapNotNull { it as? Map<*, *> }
+                .groupBy { it["mealName"] as? String ?: "—" }
+                .mapValues { (_, rows) -> rows.sumOf { (it["quantity"] as? Number)?.toInt() ?: 0 } },
+            source = doc.getString("source").orEmpty(),
+            paymentVerifiedAt = doc.getLong("paymentVerifiedAt") ?: 0L,
+            paymentSenderLast4 = doc.getString("paymentSenderLast4").orEmpty(),
+            paymentSubmittedAt = doc.getLong("paymentSubmittedAt") ?: 0L
+        )
+    }
+
+    /**
+     * Live version of the dashboard's order lists: calls [onUpdate] with the
+     * chef's recent orders now and again whenever one changes (a new order,
+     * an agent order the moment its payment is submitted, a cancel), so the
+     * dashboard no longer needs reopening to show them.
+     */
+    fun listenChefOrders(chefId: String, onUpdate: (List<ChefOrderUi>) -> Unit): ListenerRegistration? = try {
+        FirebaseFirestore.getInstance()
+            .collection("orders")
+            .whereEqualTo("chefId", chefId)
+            .limit(200)
+            .addSnapshotListener { snapshot, _ ->
+                if (snapshot != null) onUpdate(snapshot.documents.map { it.toChefOrderUi() })
+            }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun incomingFrom(all: List<ChefOrderUi>) = all.filter { it.status == "Placed" }.sortedByDescending { it.placedAt }
+    fun activeFrom(all: List<ChefOrderUi>) = all.filter { it.status in ACTIVE_ORDER_STATUSES }.sortedByDescending { it.placedAt }
+    fun upcomingPreOrdersFrom(all: List<ChefOrderUi>): List<ChefOrderUi> {
+        val now = System.currentTimeMillis()
+        return all.filter { it.scheduledFor > now && it.status != "Cancelled" && it.status != "Delivered" && it.status !in AGENT_PENDING_STATUSES }
+            .sortedBy { it.scheduledFor }
     }
 
     /**
@@ -492,18 +533,9 @@ object FirestoreOrderRepository {
     }
 
     /** Accepted-or-waiting pre-orders whose slot is still ahead, soonest first. */
-    suspend fun getUpcomingPreOrders(chefId: String): List<ChefOrderUi> {
-        val now = System.currentTimeMillis()
-        return fetchRecentOrders(chefId)
-            .filter { it.scheduledFor > now && it.status != "Cancelled" && it.status != "Delivered" && it.status !in AGENT_PENDING_STATUSES }
-            .sortedBy { it.scheduledFor }
-    }
+    suspend fun getUpcomingPreOrders(chefId: String): List<ChefOrderUi> = upcomingPreOrdersFrom(fetchRecentOrders(chefId))
 
-    suspend fun getIncomingOrders(chefId: String): List<ChefOrderUi> {
-        return fetchRecentOrders(chefId)
-            .filter { it.status == "Placed" }
-            .sortedByDescending { it.placedAt }
-    }
+    suspend fun getIncomingOrders(chefId: String): List<ChefOrderUi> = incomingFrom(fetchRecentOrders(chefId))
 
     /**
      * Orders the chef accepted but hasn't finished yet (Accepted -> Cooking ->
@@ -512,11 +544,7 @@ object FirestoreOrderRepository {
      * delivery rider it stayed "in progress" forever (cash-on-delivery orders
      * were never closed). The chef now walks it through to Delivered.
      */
-    suspend fun getActiveOrders(chefId: String): List<ChefOrderUi> {
-        return fetchRecentOrders(chefId)
-            .filter { it.status in ACTIVE_ORDER_STATUSES }
-            .sortedByDescending { it.placedAt }
-    }
+    suspend fun getActiveOrders(chefId: String): List<ChefOrderUi> = activeFrom(fetchRecentOrders(chefId))
 
     suspend fun getEarningsSummary(chefId: String, chartDays: Int = 14): EarningsSummary {
         val orders = fetchRecentOrders(chefId).filter { it.status != "Cancelled" && it.status !in AGENT_PENDING_STATUSES }
@@ -709,7 +737,9 @@ object FirestoreOrderRepository {
                                 couponCode = doc.getString("couponCode").orEmpty(),
                                 rankDiscount = (doc.getLong("rankDiscount") ?: 0L).toInt(),
                                 estimatedDeliveryMinutes = (doc.getLong("estimatedDeliveryMinutes") ?: 0L).toInt(),
-                                paymentNote = doc.getString("paymentNote").orEmpty().trim()
+                                paymentNote = doc.getString("paymentNote").orEmpty().trim(),
+                                payToBkash = doc.getString("payToBkash").orEmpty(),
+                                payToNagad = doc.getString("payToNagad").orEmpty()
                             )
                         }
                     onUpdate(list)
@@ -732,9 +762,12 @@ object FirestoreOrderRepository {
 
     /**
      * Records the bKash/Nagad TrxID and the last 4 digits of the number the
-     * customer paid from (the admin matches both against the received-money
-     * SMS). The TrxID is claimed in payment_txn_ids in the same batch, so the
-     * rules refuse one that already paid for another order.
+     * customer paid from, and places the order: it goes straight to the
+     * kitchen ("Placed", paymentVerifiedBy "auto") - no admin approval
+     * (owner, 2026-12-02; admin-web only tracks). placedAt restarts so the
+     * chef's 12 h window starts now. The TrxID is claimed in payment_txn_ids
+     * in the same batch, so the rules refuse one that already paid for
+     * another order. See docs/AGENT_PAYMENTS.md.
      */
     suspend fun submitAgentPayment(orderId: String, method: String, rawTxnId: String, senderLast4: String): AgentPaymentResult {
         val txn = rawTxnId.uppercase().filter { it.isLetterOrDigit() }
@@ -745,6 +778,8 @@ object FirestoreOrderRepository {
         val uid = FirebaseAuthRepository.currentUser?.uid ?: return AgentPaymentResult.ALREADY_USED_OR_FAILED
         return try {
             val db = FirebaseFirestore.getInstance()
+            val orderRef = db.collection("orders").document(orderId)
+            val order = orderRef.get().await()
             val now = System.currentTimeMillis()
             db.batch()
                 .set(
@@ -754,20 +789,58 @@ object FirestoreOrderRepository {
                 .update(
                     db.collection("orders").document(orderId),
                     mapOf(
-                        "status" to AGENT_PAYMENT_SUBMITTED,
+                        "status" to "Placed",
+                        "placedAt" to now,
                         "paymentMethod" to method,
                         "paymentTransactionId" to txn,
                         "paymentSenderLast4" to last4,
                         "paymentSubmittedAt" to now,
-                        "paymentSubmittedVia" to "app"
+                        "paymentSubmittedVia" to "app",
+                        "paymentVerifiedAt" to now,
+                        "paymentVerifiedBy" to "auto"
                     )
                 )
                 .commit()
                 .await()
+            announceAgentOrderPlaced(order, method, txn)
             AgentPaymentResult.OK
         } catch (e: Exception) {
             AgentPaymentResult.ALREADY_USED_OR_FAILED
         }
+    }
+
+    /**
+     * After a paid agent order is placed: the chef's notification, the order
+     * message in the customer-kitchen chat (like an app order) and the
+     * coupon's use. All best-effort - the order itself is already placed.
+     */
+    private suspend fun announceAgentOrderPlaced(order: DocumentSnapshot, method: String, txn: String) {
+        val chefId = order.getString("chefId").orEmpty()
+        val customerId = order.getString("customerId").orEmpty()
+        if (chefId.isBlank() || customerId.isBlank()) return
+        val items = (order.get("items") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
+            .joinToString(", ") { "${it["mealName"] as? String ?: "-"} x${(it["quantity"] as? Number)?.toInt() ?: 1}" }
+        val total = (order.getLong("totalPrice") ?: 0L).toInt()
+        FirestoreNotificationRepository.addNotification(
+            uid = chefId,
+            title = "New order - check the payment",
+            body = "$items - ৳$total. The customer says they sent it to your ${if (method == "NAGAD") "Nagad" else "bKash"}: " +
+                "TrxID $txn. Check your ${if (method == "NAGAD") "Nagad" else "bKash"} app, then accept or cancel."
+        )
+        val kitchenName = FirestoreCatalogRepository.getCachedChefs().find { it.id == chefId }?.kitchenName
+            ?: try { FirestoreCatalogRepository.getChef(chefId)?.kitchenName } catch (e: Exception) { null }
+            ?: "Kitchen"
+        FirestoreChatRepository.sendOrderPlacedMessage(
+            customerId = customerId,
+            chefId = chefId,
+            chefName = kitchenName,
+            orderId = order.id,
+            itemsSummary = items,
+            totalPrice = total,
+            isPreOrder = false,
+            paymentMethod = "$method $txn (AI agent order, sent to your number)"
+        )
+        order.getString("couponCode")?.takeIf { it.isNotBlank() }?.let { FirestoreCouponRepository.recordUse(it) }
     }
 
     /** Cancels an agent order that isn't paid yet; its plates go back to the menu. */
@@ -803,6 +876,52 @@ object FirestoreOrderRepository {
     }
 
     /** What the customer is told (in-app list + phone notification) when the chef moves their order on. */
+    /**
+     * The chef found the agent order's money in their own bKash/Nagad app and
+     * accepts it. paymentConfirmedByChefAt is the record that the kitchen
+     * confirmed the payment (admin-web shows it as evidence).
+     */
+    fun acceptAgentOrder(orderId: String, customerId: String) {
+        try {
+            FirebaseFirestore.getInstance().collection("orders").document(orderId)
+                .update(mapOf("status" to "Accepted", "paymentConfirmedByChefAt" to System.currentTimeMillis()))
+            FirestoreNotificationRepository.addNotification(
+                uid = customerId,
+                title = "অর্ডার গ্রহণ করা হয়েছে · Order accepted",
+                body = "The kitchen found your payment and accepted order #${orderId.takeLast(6).uppercase()}. Cooking starts soon."
+            )
+        } catch (e: Exception) {
+            // Offline - the listener shows the real state.
+        }
+    }
+
+    /**
+     * The chef checked their bKash/Nagad app and the money never arrived (or
+     * the TrxID doesn't match): the order is cancelled with no refund, the
+     * plates go back, and the customer is told why. [note] is optional.
+     */
+    suspend fun rejectAgentOrderNoPayment(orderId: String, note: String): Boolean = try {
+        val ref = FirebaseFirestore.getInstance().collection("orders").document(orderId)
+        val extra = if (note.isNotBlank()) mapOf<String, Any>("chefCancelNote" to note.trim().take(300)) else emptyMap()
+        val snap = cancelInTransaction(ref, CANCEL_PAYMENT_NOT_RECEIVED, extra = extra) {
+            it.getString("status") == "Placed" && it.getString("source") == "agent"
+        }.await()
+        val customerId = snap?.getString("customerId").orEmpty()
+        if (customerId.isNotBlank()) {
+            FirestoreNotificationRepository.addNotification(
+                uid = customerId,
+                title = "অর্ডার বাতিল - পেমেন্ট পাওয়া যায়নি · Payment not found",
+                body = "The kitchen couldn't find your payment for order #${orderId.takeLast(6).uppercase()} " +
+                    "(${snap?.getString("paymentMethod").orEmpty()} TrxID ${snap?.getString("paymentTransactionId").orEmpty()}), so it was cancelled." +
+                    (if (note.isNotBlank()) " Kitchen's note: ${note.trim().take(300)}" else "") +
+                    " If you did pay, contact TiffinBox support with your payment SMS."
+            )
+        }
+        snap != null
+    } catch (e: Exception) {
+        false
+    }
+
     private fun customerStatusMessage(status: String): Pair<String, String> = when (status) {
         "Accepted" -> "Order accepted" to "The chef accepted your order and will start cooking soon."
         "Cooking" -> "Your food is cooking" to "The chef has started preparing your order."

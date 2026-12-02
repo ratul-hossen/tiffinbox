@@ -55,6 +55,9 @@ import com.ratulhossen.tiffinbox.ui.screens.settings.TermsScreen
 import com.ratulhossen.tiffinbox.ui.screens.splash.SplashScreen
 import com.ratulhossen.tiffinbox.ui.screens.subscription.MySubscriptionsScreen
 import com.ratulhossen.tiffinbox.ui.screens.subscription.SubscribeScreen
+import com.ratulhossen.tiffinbox.ui.screens.subscription.PackagePickerScreen
+import com.ratulhossen.tiffinbox.ui.screens.chefside.ChefMealPackagesScreen
+import com.ratulhossen.tiffinbox.ui.screens.chefside.ChefPackageSubscribersScreen
 
 @Composable
 fun TiffinNavGraph(navController: NavHostController = rememberNavController()) {
@@ -254,7 +257,10 @@ fun TiffinNavGraph(navController: NavHostController = rememberNavController()) {
         }
 
         composable(Routes.MY_SUBSCRIPTIONS) {
-            MySubscriptionsScreen(onBack = { navController.popBackStack() })
+            MySubscriptionsScreen(
+                onBack = { navController.popBackStack() },
+                onFindPlans = { navController.navigate(Routes.MEAL_PLANS) }
+            )
         }
 
         composable(Routes.SETTINGS) {
@@ -294,6 +300,27 @@ fun TiffinNavGraph(navController: NavHostController = rememberNavController()) {
 
         composable(
             route = Routes.SUBSCRIBE,
+            arguments = listOf(
+                navArgument("chefId") { type = NavType.StringType },
+                navArgument("pkg") { type = NavType.StringType; defaultValue = "" }
+            )
+        ) { backStackEntry ->
+            val chefId = backStackEntry.arguments?.getString("chefId").orEmpty()
+            PackagePickerScreen(
+                chefId = chefId,
+                preselectedPackageId = backStackEntry.arguments?.getString("pkg").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onCustomPlan = { navController.navigate(Routes.customPlan(chefId)) },
+                onDone = {
+                    navController.popBackStack()
+                    navController.navigate(Routes.MY_SUBSCRIPTIONS)
+                },
+                onOpenChat = { targetChefId -> navController.navigate(Routes.customerChat(targetChefId)) }
+            )
+        }
+
+        composable(
+            route = Routes.CUSTOM_PLAN,
             arguments = listOf(navArgument("chefId") { type = NavType.StringType })
         ) { backStackEntry ->
             val chefId = backStackEntry.arguments?.getString("chefId").orEmpty()
@@ -322,6 +349,24 @@ fun TiffinNavGraph(navController: NavHostController = rememberNavController()) {
                 onOpenCoupons = { navController.navigate(Routes.CHEF_COUPONS) },
                 onOpenDeliveryOption = { navController.navigate(Routes.DELIVERY_OPTION) },
                 onOpenVerification = { navController.navigate(Routes.CHEF_VERIFICATION) },
+                onOpenChat = { customerId -> navController.navigate(Routes.chefChat(customerId, chefId)) },
+                onOpenMealPackages = { navController.navigate(Routes.CHEF_MEAL_PACKAGES) },
+                onOpenPackageSubscribers = { navController.navigate(Routes.CHEF_PACKAGE_SUBSCRIBERS) }
+            )
+        }
+
+        composable(Routes.CHEF_MEAL_PACKAGES) {
+            ChefMealPackagesScreen(
+                chefId = FirebaseAuthRepository.currentUser?.uid.orEmpty(),
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.CHEF_PACKAGE_SUBSCRIBERS) {
+            val chefId = FirebaseAuthRepository.currentUser?.uid.orEmpty()
+            ChefPackageSubscribersScreen(
+                chefId = chefId,
+                onBack = { navController.popBackStack() },
                 onOpenChat = { customerId -> navController.navigate(Routes.chefChat(customerId, chefId)) }
             )
         }
@@ -359,7 +404,7 @@ fun TiffinNavGraph(navController: NavHostController = rememberNavController()) {
         composable(Routes.MEAL_PLANS) {
             MealPlansScreen(
                 onBack = { navController.popBackStack() },
-                onKitchenClick = { chefId -> navController.navigate(Routes.subscribe(chefId)) }
+                onPackageClick = { chefId, packageId -> navController.navigate(Routes.subscribe(chefId, packageId)) }
             )
         }
 
