@@ -88,7 +88,14 @@ fun MainScreen(
             if (selectedTab != 0) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                    title = { Text(stringResource(R.string.app_name)) },
+                    // The tab's own name as a bold page title (BiteDash-style), not the app name.
+                    title = {
+                        Text(
+                            tabs[selectedTab].label,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     actions = {
                         IconButton(onClick = onChatClick) {
                             BadgedBox(

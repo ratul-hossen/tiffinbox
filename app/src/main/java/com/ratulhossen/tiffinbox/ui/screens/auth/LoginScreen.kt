@@ -33,6 +33,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.ratulhossen.tiffinbox.R
+import com.ratulhossen.tiffinbox.ui.components.BrandLogo
 import com.ratulhossen.tiffinbox.data.RoleCache
 import com.ratulhossen.tiffinbox.data.firebase.AuthResult
 import com.ratulhossen.tiffinbox.data.firebase.RoleLookup
@@ -351,18 +352,12 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxSize(),
                 scrim = bottomScrim(0.6f)
             )
-            Box(
+            BrandLogo(
+                size = 64.dp,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(14.dp)
-                    .size(56.dp)
-                    .shadow(10.dp, RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(brandGradient()),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("🍱", fontSize = 28.sp)
-            }
+            )
         }
         Spacer(modifier = Modifier.height(20.dp))
         Text(

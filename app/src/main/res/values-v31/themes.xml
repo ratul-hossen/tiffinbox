@@ -14,5 +14,10 @@
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:windowBackground">@color/splash_background</item>
+        <!-- Explicit accents so no platform default tint (cursor, ripple,
+             system dialogs) shows a non-brand colour. -->
+        <item name="android:colorPrimary">@color/brand_accent</item>
+        <item name="android:colorPrimaryDark">@color/splash_background</item>
+        <item name="android:colorAccent">@color/brand_accent</item>
     </style>
 </resources>

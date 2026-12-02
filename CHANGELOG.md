@@ -4,6 +4,37 @@ All notable changes to the TiffinBox Android app. Versions follow
 [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 How to cut a release: [docs/RELEASING.md](docs/RELEASING.md).
 
+## [1.7.0] - 2026-12-03
+
+A new white BiteDash theme as the default, a cleaner look for Search, Orders,
+Profile and Favorites, and the real TiffinBox logo on the opening screens.
+
+### Added
+- **BiteDash theme** (Settings -> Theme): bright orange on clean white, after
+  the BiteDash food-delivery design template. It is now the **default**, and it
+  follows the phone's own light/dark setting (Mode: System). Anyone who already
+  picked a theme keeps it; all the other themes are still there.
+
+### Changed
+- **Real logo**: Splash, Login and Role Select show the TiffinBox logo (the
+  app icon) instead of the old lunch-box emoji tile.
+- **Search**: rounded search box, Food / Kitchens pill toggle, filter pills with
+  icons, a result count, and a cleaner Filter & sort sheet.
+- **Orders**: a summary card, All / Active / Delivered / Cancelled filters, and
+  flat order cards with a status pill and the total.
+- **Profile**: a header card with your initial, menus grouped into Account and
+  More, and a separate Log out button. **Favorites** uses the same pill toggle.
+- Tabs other than Home show the tab's name as the page title. Home is unchanged.
+- **admin-web App Settings -> AI agents** no longer has the TiffinBox
+  bKash/Nagad number field: agent orders are paid to each kitchen's own number
+  and the chef confirms the payment, so a note says that instead.
+
+### Fixed
+- **No more purple tints.** Every theme now sets all of its colours itself, so
+  Material's default purple/lavender no longer shows on cards, text fields,
+  menus or dialogs. Ocean Blue's indigo is now navy, and Dynamic keeps the
+  app's own neutral backgrounds.
+
 ## [1.6.0] - 2026-12-03
 
 Chef-made meal packages, and AI-agent orders that go straight to the kitchen.

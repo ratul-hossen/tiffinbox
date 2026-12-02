@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.ratulhossen.tiffinbox.ui.theme.BiteDashBrand
 import com.ratulhossen.tiffinbox.ui.theme.BlackRedBrand
 import com.ratulhossen.tiffinbox.ui.theme.GreenBrand
 import com.ratulhossen.tiffinbox.ui.theme.OceanBrand
@@ -48,6 +49,7 @@ private fun ThemePalette.label(): String = when (this) {
     ThemePalette.SUNSET_ORANGE -> stringResource(R.string.settings_theme_sunset)
     ThemePalette.OCEAN_BLUE -> stringResource(R.string.settings_theme_ocean)
     ThemePalette.CLASSIC_GREEN -> stringResource(R.string.settings_theme_classic_green)
+    ThemePalette.BITEDASH -> stringResource(R.string.settings_theme_bitedash)
     ThemePalette.DYNAMIC -> stringResource(R.string.settings_theme_dynamic)
 }
 
@@ -57,8 +59,10 @@ private fun ThemePalette.swatch(): Brush = when (this) {
     ThemePalette.SUNSET_ORANGE -> Brush.linearGradient(listOf(SunsetBrand.gradientStart, SunsetBrand.gradientEnd))
     ThemePalette.OCEAN_BLUE -> Brush.linearGradient(listOf(OceanBrand.gradientStart, OceanBrand.gradientEnd))
     ThemePalette.CLASSIC_GREEN -> Brush.linearGradient(listOf(GreenBrand.gradientStart, GreenBrand.gradientEnd))
+    ThemePalette.BITEDASH -> Brush.linearGradient(listOf(BiteDashBrand.gradientStart, BiteDashBrand.gradientEnd))
+    // No purple stop in the swatch any more (was 0xFFAF52DE).
     ThemePalette.DYNAMIC -> Brush.sweepGradient(
-        listOf(Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF007AFF), Color(0xFFAF52DE), Color(0xFFFF3B30))
+        listOf(Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF007AFF), Color(0xFF30B0C7), Color(0xFFFF3B30))
     )
 }
 
@@ -148,6 +152,13 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(palette.label(), fontWeight = FontWeight.SemiBold)
+                            if (palette == ThemePalette.BITEDASH) {
+                                Text(
+                                    stringResource(R.string.settings_theme_bitedash_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             if (palette == ThemePalette.DYNAMIC) {
                                 Text(
                                     stringResource(R.string.settings_theme_dynamic_note),

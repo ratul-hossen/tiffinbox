@@ -10,10 +10,13 @@ import { logActivity } from "../lib/activityLog";
  *  - mcpServerUrl: the address the app shows customers (the Worker's URL + /mcp).
  *  - mcpDailyReadBudget: Firestore reads MCP may use per day. Spark gives the
  *    whole project ~50,000; when MCP hits this, only MCP stops - never the app.
+ *
+ * There is no TiffinBox payment number here any more: agent orders are paid
+ * straight to each kitchen's own bKash/Nagad and the chef checks the payment
+ * (docs/AGENT_PAYMENTS.md). The old `agentPaymentNumber` field is no longer
+ * edited from admin-web; saving here leaves it untouched.
  */
 const DEFAULT_BUDGET = 15000;
-/** bKash/Nagad number agent orders are paid to (same default as mcp-server and the app). */
-const DEFAULT_PAYMENT_NUMBER = "01304376749";
 const BUDGET_MIN = 100;
 const BUDGET_MAX = 40000;
 
@@ -24,8 +27,6 @@ export default function McpSettingsCard() {
   const [enabled, setEnabled] = useState(true);
   const [savedUrl, setSavedUrl] = useState("");
   const [savedBudget, setSavedBudget] = useState(DEFAULT_BUDGET);
-  const [savedNumber, setSavedNumber] = useState(DEFAULT_PAYMENT_NUMBER);
-  const [payNumber, setPayNumber] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [budget, setBudget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,9 +42,6 @@ export default function McpSettingsCard() {
         setEnabled(d.mcpEnabled !== false);
         setSavedUrl(nextUrl);
         setSavedBudget(nextBudget);
-        const n = typeof d.agentPaymentNumber === "string" && /^01[3-9]\d{8}$/.test(d.agentPaymentNumber) ? d.agentPaymentNumber : DEFAULT_PAYMENT_NUMBER;
-        setSavedNumber(n);
-        setPayNumber((v) => v ?? n);
         setUrl((u) => u ?? nextUrl);
         setBudget((v) => v ?? String(nextBudget));
       }),
@@ -72,9 +70,7 @@ export default function McpSettingsCard() {
   const urlOk = trimmedUrl === "" || /^https:\/\/[^\s/]+\.[^\s]+\/mcp$/.test(trimmedUrl);
   const budgetNum = Number(budget);
   const budgetOk = Number.isInteger(budgetNum) && budgetNum >= BUDGET_MIN && budgetNum <= BUDGET_MAX;
-  const trimmedNumber = (payNumber ?? "").trim();
-  const numberOk = /^01[3-9]\d{8}$/.test(trimmedNumber);
-  const changed = trimmedUrl !== savedUrl || budgetNum !== savedBudget || trimmedNumber !== savedNumber;
+  const changed = trimmedUrl !== savedUrl || budgetNum !== savedBudget;
 
   return (
     <div className="bg-apple-surface rounded-2xl border border-apple-border shadow-card p-5 space-y-4">
@@ -123,16 +119,10 @@ export default function McpSettingsCard() {
           onChange={(e) => setBudget(e.target.value)}
         />
       </label>
-      <label className="block text-xs text-apple-secondary">
-        bKash/Nagad number customers pay agent orders to (Send Money)
-        <input className={inputClass} inputMode="tel" value={payNumber ?? ""} onChange={(e) => setPayNumber(e.target.value)} />
-      </label>
-      {payNumber !== null && trimmedNumber !== savedNumber && (
-        <p className="text-xs text-apple-amber bg-apple-amber/10 rounded-lg px-3 py-2">
-          Changing the payment number from {savedNumber}: orders already waiting for payment will show the new number
-          too. Keep checking the old number's SMS for payments customers may have already sent there.
-        </p>
-      )}
+      <p className="text-xs text-apple-secondary bg-apple-subtle rounded-lg px-3 py-2">
+        Payments for agent orders go straight to each kitchen's own bKash/Nagad number, and the chef confirms the
+        payment in their app. TiffinBox does not collect this money.
+      </p>
       <p className="text-xs text-apple-secondary">
         The free plan allows about 50,000 reads a day for the whole app. When agents use up this budget, only agent
         access pauses until the next day; the app keeps working.
@@ -140,10 +130,10 @@ export default function McpSettingsCard() {
       <div className="flex items-center gap-3">
         <button
           type="button"
-          disabled={busy || !changed || !urlOk || !budgetOk || !numberOk}
+          disabled={busy || !changed || !urlOk || !budgetOk}
           onClick={() =>
             write(
-              { mcpServerUrl: trimmedUrl, mcpDailyReadBudget: budgetNum, agentPaymentNumber: trimmedNumber },
+              { mcpServerUrl: trimmedUrl, mcpDailyReadBudget: budgetNum },
               "update_mcp_settings",
               "Saved.",
             )
@@ -154,7 +144,6 @@ export default function McpSettingsCard() {
         </button>
         {!urlOk && <span className="text-xs text-apple-red">Use the https:// address ending in /mcp.</span>}
         {!budgetOk && <span className="text-xs text-apple-red">Budget out of range.</span>}
-        {!numberOk && <span className="text-xs text-apple-red">Use an 11-digit number like 01XXXXXXXXX.</span>}
       </div>
       {message && <p className={`text-sm ${message.ok ? "text-apple-green" : "text-apple-red"}`}>{message.text}</p>}
     </div>

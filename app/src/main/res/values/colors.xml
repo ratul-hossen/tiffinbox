@@ -6,4 +6,6 @@
       instead of a white flash.
     -->
     <color name="splash_background">#000000</color>
+    <!-- Platform (non-Compose) accent: the default BiteDash orange (the default theme). -->
+    <color name="brand_accent">#F46A0D</color>
 </resources>

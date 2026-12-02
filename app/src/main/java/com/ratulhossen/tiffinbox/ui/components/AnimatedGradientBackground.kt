@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import com.ratulhossen.tiffinbox.ui.theme.LocalBackdropStrength
 import com.ratulhossen.tiffinbox.ui.theme.LocalBrandGradient
 import kotlin.math.cos
 import kotlin.math.sin
@@ -37,7 +38,7 @@ fun AnimatedGradientBackground(
     val gradient = LocalBrandGradient.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     // Kept soft so cards (with their cardEdge() hairline) clearly sit on top of it.
-    val blobAlpha = if (isDark) 0.28f else 0.22f
+    val blobAlpha = (if (isDark) 0.28f else 0.22f) * LocalBackdropStrength.current
     val colorA = gradient.start.copy(alpha = blobAlpha)
     val colorB = gradient.end.copy(alpha = blobAlpha)
     // Third blob stays inside the brand pair (it used tertiary, which turned the
