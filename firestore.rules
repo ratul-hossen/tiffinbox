@@ -295,6 +295,24 @@ service cloud.firestore {
         (!cancellingPaid && !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(["refundStatus", "refundAmount", "refundReason"]));
     }
+    // The chef checks an AI agent order's payment in their own bKash/Nagad
+    // app (the customer paid the kitchen's number directly), then either
+    // accepts it - stamping paymentConfirmedByChefAt as the record - or
+    // cancels it as "payment_not_received": no refund (no money arrived),
+    // plates back, an optional note for the customer and admin-web.
+    function chefAgentDecisionOk() {
+      let d = request.resource.data;
+      let keys = d.diff(resource.data).affectedKeys();
+      return resource.data.get("source", "") == "agent" && resource.data.status == "Placed" && (
+        (d.status == "Accepted" && keys.hasOnly(["status", "paymentConfirmedByChefAt"]) &&
+          d.get("paymentConfirmedByChefAt", 0) is int &&
+          d.paymentConfirmedByChefAt >= request.time.toMillis() - 300000 &&
+          d.paymentConfirmedByChefAt <= request.time.toMillis() + 300000) ||
+        (d.status == "Cancelled" && d.get("cancelReason", "") == "payment_not_received" &&
+          keys.hasOnly(["status", "cancelReason", "cancelledAt", "platesRestored", "chefCancelNote"]) &&
+          (!("chefCancelNote" in d) || (d.chefCancelNote is string && d.chefCancelNote.size() <= 300)))
+      );
+    }
     // The customer confirms their agent's order inside its 15-minute window
     // (+1 min clock slack) and gets at most an hour (+1 min) to pay.
     function agentConfirmOk() {
@@ -348,6 +366,7 @@ service cloud.firestore {
       ));
       allow update: if isAdmin() ||
         (isSignedIn() && resource.data.customerId == request.auth.uid && (agentConfirmOk() || agentPaymentOk(orderId))) ||
+        (isSignedIn() && isOrderChef() && chefAgentDecisionOk()) ||
         (isSignedIn() && orderStatusKeysOnly() && refundRuleOk() && (
         // Customer cancels an agent order that isn't paid yet (or it timed out).
         (resource.data.customerId == request.auth.uid &&
@@ -366,7 +385,7 @@ service cloud.firestore {
             (request.resource.data.cancelReason == "auto_expired" &&
               request.time.toMillis() - resource.data.get("placedAt", 0) > 43200000)
           )) ||
-        // The chef can't touch an agent order before TiffinBox has verified its payment.
+        // The chef can't touch an agent order before its payment is submitted.
         (isOrderChef() && !agentPending(resource.data.status)) ||
         (resource.data.get("deliveryPartnerId", "") == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]))

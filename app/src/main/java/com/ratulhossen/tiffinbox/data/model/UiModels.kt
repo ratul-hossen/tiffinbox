@@ -294,8 +294,12 @@ data class ChefOrderUi(
     val deliveryLongitude: Double = 0.0,
     /** "agent" for an order the customer's AI agent prepared; blank for app orders. */
     val source: String = "",
-    /** When TiffinBox verified an agent order's advance payment (0 = not paid through TiffinBox). */
-    val paymentVerifiedAt: Long = 0L
+    /** When an agent order's advance payment was submitted / accepted as paid (0 = not a paid agent order). */
+    val paymentVerifiedAt: Long = 0L,
+    /** Last 4 digits of the number the customer paid from (agent orders), for the chef's bKash/Nagad check. */
+    val paymentSenderLast4: String = "",
+    /** When the customer submitted the payment details (agent orders). */
+    val paymentSubmittedAt: Long = 0L
 ) {
     /** Prepaid to TiffinBox: the chef must not collect money for it. */
     val isPaidAgentOrder: Boolean get() = source == "agent" && paymentVerifiedAt > 0

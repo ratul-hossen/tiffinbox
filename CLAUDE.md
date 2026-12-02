@@ -1389,6 +1389,19 @@ live (`FirestoreOrderRepository.listenChefOrders`). Workflow for the team:
 `docs/MCP_ORDER_WORKFLOW.md`; contract: `docs/AGENT_PAYMENTS.md`. Tests:
 firestore-tests 103, mcp vitest 64, e2e 107.
 
+**Same day, follow-up (owner): the chef checks the payment, not the admin.**
+The customer pays the **kitchen's own bKash/Nagad** (`payToBkash`/`payToNagad`
+copied onto the order by `placeFromQuote`; a kitchen without either can't take
+agent orders). The chef's incoming-order card shows TrxID / sender last 4 /
+amount / time (`AgentPaymentCheck`); **"Payment found - Accept"** writes
+`paymentConfirmedByChefAt` (`acceptAgentOrder`), **Reject** offers "Payment
+not received" (`rejectAgentOrderNoPayment`, `cancelReason
+"payment_not_received"`, no refund, optional `chefCancelNote`) or "Can't make
+it" (refund due, paid back by the kitchen). Rule `chefAgentDecisionOk()`. The
+customer is notified of every decision. admin-web Agent Payments adds
+**Payment problems** and **All agent orders** tabs with an `AgentTimeline`
+(evidence for complaints). Tests: firestore-tests 110, mcp vitest 64, e2e 109.
+
 ## License + judging README (2026-11-19)
 
 Owner switched the license from "All Rights Reserved" to **GNU AGPL v3**

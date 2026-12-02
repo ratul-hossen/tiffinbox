@@ -3,11 +3,14 @@
  * field names, windows); the owner's rules:
  *  - the customer must Confirm every agent order in the app;
  *  - no cash on delivery: the customer pays in advance by bKash/Nagad
- *    Send Money to TiffinBox's number and gives the TrxID, the method and
- *    the last 4 digits of the number they paid from (agent or app);
- *  - the moment the TrxID is submitted the order goes straight to the
- *    kitchen ("Placed"); no admin approval (owner, 2026-12-02). admin-web
- *    only tracks agent orders; the chef is paid by TiffinBox later.
+ *    Send Money to THE KITCHEN's own number (payToBkash / payToNagad,
+ *    copied from the chef's profile when the order is placed) and gives the
+ *    TrxID, the method and the last 4 digits of the number they paid from
+ *    (agent or app);
+ *  - the moment the TrxID is submitted the order goes to the kitchen
+ *    ("Placed"). The CHEF checks the payment in their own bKash/Nagad app,
+ *    then accepts, or cancels with "payment_not_received". No admin step
+ *    (owner, 2026-12-02); admin-web only tracks and keeps the evidence.
  *
  * Status flow (only "Placed" onwards is visible to the chef):
  *   AwaitingConfirmation --app Confirm (15 min)--> AwaitingPayment
@@ -45,7 +48,7 @@ const ORDER_FIELDS = [
   "rankDiscount", "totalPrice", "status", "placedAt", "cancelReason", "rejectReason", "paymentMethod",
   "paymentTransactionId", "paymentSenderLast4", "paymentVerifiedAt", "paymentNote", "source", "confirmBy", "payBy",
   "mealQuantities", "platesReserved", "platesRestored", "estimatedDeliveryMinutes", "deliveryAddress",
-  "agentClientName", "couponCode", "refundStatus", "refundAmount", "refundReason",
+  "agentClientName", "couponCode", "payToBkash", "payToNagad", "refundStatus", "refundAmount", "refundReason",
 ];
 
 export class OrderError extends Error {}
@@ -139,7 +142,7 @@ export async function expireIfLate(db: Firestore, doc: FsDoc, now = Date.now()):
         notification(
           customerId,
           "রিফান্ড দেওয়া হবে · Refund on the way",
-          `Order ${shortId(doc.id)} wasn't accepted by the kitchen within 12 hours, so it was cancelled. TiffinBox will refund ৳${total} to you.`,
+          `Order ${shortId(doc.id)} wasn't accepted by the kitchen within 12 hours, so it was cancelled. The kitchen will send ৳${total} back to you (TiffinBox keeps track of it).`,
         ),
       ]
     : [];
@@ -243,7 +246,7 @@ const STATUS_TEXT: Record<string, string> = {
   [AWAITING_PAYMENT]:
     "Confirmed. Waiting for the advance payment (bKash/Nagad Send Money), then its TrxID and the last 4 digits of the number it was sent from.",
   [PAYMENT_SUBMITTED]: "TrxID received. TiffinBox is checking the payment; the kitchen gets the order once it's verified.",
-  Placed: "Paid. The order is with the kitchen, waiting for the chef to accept it.",
+  Placed: "Payment details sent. The kitchen is checking the payment in its bKash/Nagad app and will accept the order.",
   Accepted: "The chef accepted the order.",
   Cooking: "The food is being cooked.",
   OutForDelivery: "The order is on its way.",
@@ -273,7 +276,7 @@ export function orderView(doc: FsDoc, kitchenName: string, cfg: AppConfig) {
   if (status === AWAITING_CONFIRMATION) view.confirmBy = new Date(num(doc.data.confirmBy)).toISOString();
   if (status === AWAITING_PAYMENT) {
     view.payBy = new Date(num(doc.data.payBy)).toISOString();
-    view.howToPay = paymentInstructions(cfg, num(doc.data.totalPrice));
+    view.howToPay = paymentInstructions(doc.data, cfg, num(doc.data.totalPrice));
     // Written by an admin on "Ask again", e.g. "TrxID not found, check it".
     if (doc.data.paymentNote) view.paymentNote = cleanText(doc.data.paymentNote, 300);
   }
@@ -292,18 +295,28 @@ export function orderView(doc: FsDoc, kitchenName: string, cfg: AppConfig) {
       amountBdt: amount,
       tellUser:
         refundStatus === "refunded"
-          ? `TiffinBox has refunded ৳${amount} for this order.`
-          : `TiffinBox will refund ৳${amount} for this order.`,
+          ? `The refund has been sent: ৳${amount} for this order.`
+          : `The kitchen will send ৳${amount} back for this order (TiffinBox keeps track of it).`,
     };
   }
   return view;
 }
 
-export function paymentInstructions(cfg: AppConfig, total: number): string {
+/** Where the customer sends the money: the kitchen's own numbers, saved on the order. */
+export function payToText(order: Record<string, unknown>, cfg: AppConfig): string {
+  const bkash = str(order.payToBkash);
+  const nagad = str(order.payToNagad);
+  const parts = [bkash && `bKash ${bkash}`, nagad && `Nagad ${nagad}`].filter(Boolean);
+  // Orders placed before payments went to the kitchen carry no numbers.
+  return parts.length ? `${parts.join(" or ")} (the kitchen's own number)` : `bKash or Nagad ${cfg.agentPaymentNumber} (TiffinBox)`;
+}
+
+export function paymentInstructions(order: Record<string, unknown>, cfg: AppConfig, total: number): string {
   return (
-    `Send Money ৳${total} by bKash or Nagad to ${cfg.agentPaymentNumber} (TiffinBox). ` +
+    `Send Money ৳${total} to ${payToText(order, cfg)}. ` +
     "Then give the TrxID, the method and the last 4 digits of the number you paid from with submit_payment, " +
-    "or type them in the app (Orders → this order). Cash on delivery is not available for agent orders."
+    "or type them in the app (Orders → this order). The kitchen checks the payment in its own bKash/Nagad app " +
+    "before accepting. Cash on delivery is not available for agent orders."
   );
 }
 
@@ -490,7 +503,7 @@ export function quoteView(id: string, q: Quote, cfg: AppConfig) {
     totalBdt: q.total,
     deliverTo: `${q.address.label || "Home"}: ${q.address.address}`,
     estimatedMinutes: q.etaMinutes,
-    payment: `Advance only. After the customer confirms in the app: ${paymentInstructions(cfg, q.total)}`,
+    payment: "Advance only, by bKash/Nagad Send Money straight to the kitchen's own number (given after place_order). The kitchen checks it before accepting.",
     nextStep:
       "Show this summary to the customer. Only if they clearly say yes, call place_order with this quoteId and a new idempotencyKey. " +
       "A quote can be used once; prepare a new one if placing fails.",
@@ -520,6 +533,13 @@ export async function placeFromQuote(
     if (discountFor(coupon!, quote.subtotal) !== quote.couponDiscount) {
       throw new OrderError("The coupon's discount has changed since the quote. Call prepare_order again for a new quote.");
     }
+  }
+  // The customer pays the kitchen directly, so the kitchen needs a number.
+  const chefPay = await db.get(`chefs/${quote.kitchenId}`, ["bkashNumber", "nagadNumber"]);
+  const payToBkash = str(chefPay?.data.bkashNumber).trim();
+  const payToNagad = str(chefPay?.data.nagadNumber).trim();
+  if (!payToBkash && !payToNagad) {
+    throw new OrderError("This kitchen hasn't added a bKash or Nagad number yet, so it can't take agent orders. Try another kitchen.");
   }
   const meals = await readMeals(db, quote.items.map((i) => i.mealId));
   for (const m of meals) {
@@ -568,6 +588,8 @@ export async function placeFromQuote(
     isPreOrder: false,
     scheduledFor: 0,
     source: "agent",
+    payToBkash,
+    payToNagad,
     agentConnectionId: agent.connectionId,
     agentClientName: agent.clientName,
   };
@@ -667,6 +689,11 @@ export async function submitPayment(
   const last4 = normalizeLast4(rawLast4);
   if (!last4) throw new OrderError("Ask the customer for the last 4 digits of the bKash/Nagad number they paid from.");
   const paymentMethod = method === "bkash" ? "BKASH" : "NAGAD";
+  const methodName = paymentMethod === "BKASH" ? "bKash" : "Nagad";
+  const hasNumbers = str(order.data.payToBkash) || str(order.data.payToNagad);
+  if (hasNumbers && !str(paymentMethod === "BKASH" ? order.data.payToBkash : order.data.payToNagad)) {
+    throw new OrderError(`This kitchen takes ${paymentMethod === "BKASH" ? "Nagad" : "bKash"} only. Check how the customer paid.`);
+  }
   const now = Date.now();
   const chefId = str(order.data.chefId);
   const items = (Array.isArray(order.data.items) ? order.data.items : []) as Array<Record<string, unknown>>;
@@ -703,9 +730,14 @@ export async function submitPayment(
       notification(
         uid,
         "অর্ডার কিচেনে গেছে · Order sent to the kitchen",
-        `${paymentMethod} TrxID ${txn} received for order ${shortId(order.id)}. The kitchen has your order now.`,
+        `${paymentMethod} TrxID ${txn} sent for order ${shortId(order.id)}. The kitchen checks the payment, then accepts your order.`,
       ),
-      notification(chefId, "New order (prepaid)", `${itemsText} - ৳${total}, already paid. Open your dashboard to accept it.`),
+      notification(
+        chefId,
+        "New order - check the payment",
+        `${itemsText} - ৳${total}. The customer says they sent it to your ${methodName}: TrxID ${txn}, ` +
+          `from a number ending ${last4}. Check your ${methodName} app, then accept or cancel.`,
+      ),
       // The same order message the app posts in the customer-kitchen chat.
       {
         op: "merge",

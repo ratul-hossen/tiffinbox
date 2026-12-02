@@ -100,6 +100,8 @@ fun ChefDashboardScreen(
     var orders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
     var preOrders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
     var activeOrders by remember { mutableStateOf<List<ChefOrderUi>>(emptyList()) }
+    // The AI agent order whose Reject dialog is open (payment not found vs. can't make it).
+    var rejectingAgentOrder by remember { mutableStateOf<ChefOrderUi?>(null) }
     var earnings by remember { mutableStateOf<EarningsSummary?>(null) }
     var forecastPlates by remember { mutableStateOf<Int?>(null) }
     var subscribers by remember { mutableStateOf<List<SubscriptionUi>>(emptyList()) }
@@ -848,6 +850,8 @@ fun ChefDashboardScreen(
                     if (order.isPaidAgentOrder) {
                         AgentPrepaidBadge()
                         Spacer(modifier = Modifier.height(6.dp))
+                        AgentPaymentCheck(order)
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                     if (order.scheduledFor > 0) {
                         Text(
@@ -900,12 +904,28 @@ fun ChefDashboardScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TiffinButton(onClick = { respondToOrder(order.id, "Accepted") }) {
-                            Text(stringResource(R.string.chef_dashboard_accept_button))
+                    if (order.isPaidAgentOrder) {
+                        // Agent orders: the chef checks the money in their own bKash/Nagad first.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TiffinButton(onClick = {
+                                FirestoreOrderRepository.acceptAgentOrder(order.id, order.customerId)
+                                orders = orders.filterNot { it.id == order.id }
+                                activeOrders = listOf(order.copy(status = "Accepted")) + activeOrders
+                            }) {
+                                Text(stringResource(R.string.chef_agent_accept_paid))
+                            }
+                            OutlinedButton(onClick = { rejectingAgentOrder = order }) {
+                                Text(stringResource(R.string.chef_dashboard_reject_button))
+                            }
                         }
-                        OutlinedButton(onClick = { respondToOrder(order.id, "Cancelled") }) {
-                            Text(stringResource(R.string.chef_dashboard_reject_button))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TiffinButton(onClick = { respondToOrder(order.id, "Accepted") }) {
+                                Text(stringResource(R.string.chef_dashboard_accept_button))
+                            }
+                            OutlinedButton(onClick = { respondToOrder(order.id, "Cancelled") }) {
+                                Text(stringResource(R.string.chef_dashboard_reject_button))
+                            }
                         }
                     }
                 }
@@ -936,6 +956,25 @@ fun ChefDashboardScreen(
                 onChat = { onOpenChat(order.customerId) }
             )
         }
+    }
+
+    rejectingAgentOrder?.let { rejecting ->
+        AgentRejectDialog(
+            order = rejecting,
+            onNoPayment = { note ->
+                rejectingAgentOrder = null
+                orders = orders.filterNot { it.id == rejecting.id }
+                scope.launch {
+                    val ok = FirestoreOrderRepository.rejectAgentOrderNoPayment(rejecting.id, note)
+                    if (!ok) Toast.makeText(context, context.getString(R.string.chef_agent_reject_failed), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCantMake = {
+                rejectingAgentOrder = null
+                respondToOrder(rejecting.id, "Cancelled")
+            },
+            onDismiss = { rejectingAgentOrder = null }
+        )
     }
 
     val screenshotBase64 = viewingScreenshotBase64
@@ -1653,7 +1692,93 @@ private fun ActiveOrderCard(
     }
 }
 
-/** On a paid AI-agent order: the customer already paid TiffinBox, so the chef must not collect money. */
+/**
+ * What the customer says they paid on an AI agent order, so the chef can find
+ * it in their own bKash/Nagad app before accepting.
+ */
+@Composable
+private fun AgentPaymentCheck(order: ChefOrderUi) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val method = if (order.paymentMethod == "NAGAD") "Nagad" else "bKash"
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.chef_agent_check_title, method), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.chef_agent_check_trx, order.paymentTransactionId),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(order.paymentTransactionId)) }) {
+                    Text(stringResource(R.string.chef_agent_check_copy))
+                }
+            }
+            if (order.paymentSenderLast4.isNotBlank()) {
+                Text(stringResource(R.string.chef_agent_check_from, order.paymentSenderLast4), style = MaterialTheme.typography.bodySmall)
+            }
+            Text(stringResource(R.string.chef_agent_check_amount, order.totalPrice), style = MaterialTheme.typography.bodySmall)
+            if (order.paymentSubmittedAt > 0) {
+                Text(
+                    stringResource(
+                        R.string.chef_agent_check_time,
+                        java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(order.paymentSubmittedAt))
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                stringResource(R.string.chef_agent_check_hint, method),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Reject an AI agent order: either the money never arrived (no refund; the
+ * customer is told why) or the kitchen can't make it (the customer is owed a
+ * refund from the kitchen).
+ */
+@Composable
+private fun AgentRejectDialog(
+    order: ChefOrderUi,
+    onNoPayment: (note: String) -> Unit,
+    onCantMake: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chef_agent_reject_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.chef_agent_reject_body, order.paymentTransactionId), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(300) },
+                    label = { Text(stringResource(R.string.chef_agent_reject_note)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(onClick = { onNoPayment(note) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.chef_agent_reject_no_payment), color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedButton(onClick = onCantMake, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.chef_agent_reject_cant_make))
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.chef_agent_reject_back)) } }
+    )
+}
+
+/** On a paid AI-agent order: the customer already paid the kitchen's own number, so the chef must not collect cash. */
 @Composable
 private fun AgentPrepaidBadge() {
     Surface(

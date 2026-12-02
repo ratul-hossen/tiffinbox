@@ -302,7 +302,7 @@ console.log("\n--- phase B: account, orders, payment, chat ---");
   check("a coupon's minimum order is enforced", tooSmall.isError && /at least ৳300/.test(tooSmall.text), tooSmall.text);
   const qc = await call(T, "prepare_order", { items: [{ mealId: "m1", quantity: 2 }], couponCode: "global10" });
   check("with the coupon the total drops by ৳30 to ৳385", qc.data?.totalBdt === 385 && qc.data?.coupon?.discountBdt === 30, qc.text.slice(0, 300));
-  check("…and says it is advance payment only, to TiffinBox's number", /01304376749/.test(q.data?.payment ?? "") && /not available/.test(q.data?.payment ?? ""));
+  check("…and says it is advance payment only, to the kitchen's own number (not shown before ordering)", /kitchen's own number/.test(q.data?.payment ?? "") && /Advance only/.test(q.data?.payment ?? "") && !/0172|0173/.test(q.data?.payment ?? ""), q.data?.payment);
   check("…without placing anything", (await list("orders")).length === 0);
 
   const key = "e2e-order-key-1";
@@ -315,6 +315,8 @@ console.log("\n--- phase B: account, orders, payment, chat ---");
   const order = await getDoc(`orders/${orderId}`);
   check("the order is marked as an agent order with the server's prices", order?.source === "agent" && order?.totalPrice === 385 && order?.customerPhone === "01799999999");
   check("…and carries the coupon like an app order", order?.couponCode === "GLOBAL10" && order?.discount === 30);
+  check("…and the kitchen's own bKash/Nagad numbers to pay", order?.payToBkash === "01722222222" && order?.payToNagad === "01733333333", JSON.stringify({ b: order?.payToBkash, n: order?.payToNagad }));
+  check("…which the agent is told to pay to", /01722222222/.test(placed.data?.tellUser ?? "") && /kitchen's own number/.test(placed.data?.tellUser ?? ""), placed.data?.tellUser);
   check("the coupon's use isn't counted until the payment is submitted", (await getDoc("coupons/GLOBAL10"))?.usedCount === 0);
   check("2 plates are reserved", (await getDoc("meals/m1"))?.availableQuantity === 10);
   const again = await call(T, "place_order", { quoteId: qc.data.quoteId, idempotencyKey: key });
@@ -339,7 +341,7 @@ console.log("\n--- phase B: account, orders, payment, chat ---");
   check("…the coupon's use is counted now", (await getDoc("coupons/GLOBAL10"))?.usedCount === 1);
   const chefNotes = await list("notifications/chefA/items");
   const chefNote = chefNotes.length ? await getDoc(`notifications/chefA/items/${chefNotes[0]}`) : null;
-  check("…the chef is notified of the prepaid order", /New order \(prepaid\)/.test(chefNote?.title ?? ""), JSON.stringify(chefNote));
+  check("…the chef is told to check the TrxID and sender digits in their own app", /check the payment/.test(chefNote?.title ?? "") && /TRX1234567/.test(chefNote?.body ?? "") && /5678/.test(chefNote?.body ?? ""), JSON.stringify(chefNote));
   const orderMsgs = await list(`chats/cust1_chefA/messages`);
   const orderMsg = orderMsgs.length ? await getDoc(`chats/cust1_chefA/messages/${orderMsgs[0]}`) : null;
   const thread = await getDoc("chats/cust1_chefA");
@@ -362,7 +364,7 @@ console.log("\n--- phase B: account, orders, payment, chat ---");
   const mine = await call(T, "list_my_orders");
   check("list_my_orders shows both orders with their status", (mine.data?.orders ?? []).length === 2, mine.text.slice(0, 200));
   const status = await call(T, "get_order_status", { orderId });
-  check("get_order_status explains the next step", /with the kitchen/.test(status.data?.statusText ?? ""), status.text.slice(0, 200));
+  check("get_order_status explains the next step", /kitchen is checking the payment/.test(status.data?.statusText ?? ""), status.text.slice(0, 200));
   // A real (verified) order with chefA, so messaging is allowed after the cache expires.
   await put("orders/realA1", { customerId: "cust1", chefId: "chefA", status: "Placed", placedAt: Date.now() - 86400000, totalPrice: 200, items: [] });
 

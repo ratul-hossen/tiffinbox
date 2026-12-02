@@ -6,11 +6,16 @@ This is the contract for AI-agent (MCP) orders. The MCP server
 The step-by-step story (who does what, in which app) is
 [`MCP_ORDER_WORKFLOW.md`](MCP_ORDER_WORKFLOW.md).
 
-> **2026-12-02 (owner): no admin approval.** Submitting the payment places
-> the order: it goes straight to the kitchen (`Placed`,
-> `paymentVerifiedBy: "auto"`). admin-web only tracks agent orders. The
-> `PaymentSubmitted` state and the Approve / Ask again / Reject buttons
-> remain only for orders paid with app versions from before this change.
+> **2026-12-02 (owner): no admin approval; the chef checks the payment.**
+> The customer pays **the kitchen's own bKash/Nagad number** (`payToBkash` /
+> `payToNagad`, copied from the chef's profile when the order is placed).
+> Submitting the payment places the order (`Placed`, `paymentVerifiedBy:
+> "auto"`). The chef finds the money in their own bKash/Nagad app and accepts
+> (`paymentConfirmedByChefAt`), or cancels as `"payment_not_received"` (no
+> refund, optional `chefCancelNote`). admin-web only tracks and keeps the
+> evidence. The `PaymentSubmitted` state and the Approve / Ask again / Reject
+> buttons remain only for orders paid with app versions from before this.
+> The sections below about TiffinBox's own number describe those old orders.
 
 ## Why it works this way
 
@@ -49,7 +54,9 @@ AwaitingPayment --TrxID + method + sender last 4 (60 min + 30 min grace)--> Plac
 Legacy only (older app versions): AwaitingPayment --> PaymentSubmitted --admin Approve / Ask again / Reject
 AwaitingConfirmation / AwaitingPayment --deadline passed--> Cancelled ("auto_expired", plates back)
 AwaitingConfirmation / AwaitingPayment --customer or agent cancel--> Cancelled ("customer", plates back)
-Placed (paid) --chef rejects / 12 h not accepted / admin cancels--> Cancelled + refundStatus "due"
+Placed --chef finds the money: Accept--> Accepted (paymentConfirmedByChefAt)
+Placed --chef: payment not received--> Cancelled ("payment_not_received", no refund, plates back, chefCancelNote)
+Placed (paid) --chef can't make it / 12 h not accepted / admin cancels--> Cancelled + refundStatus "due" (the kitchen pays it back)
 ```
 
 The chef can't see or touch an order until it is `Placed`. A paid order can
@@ -67,6 +74,10 @@ On `orders/{id}` (agent orders):
 | `paymentMethod` (`BKASH`/`NAGAD`), `paymentTransactionId` (8-12 A-Z0-9), `paymentSenderLast4` (4 digits), `paymentSubmittedAt`, `paymentSubmittedVia` (`agent`/`app`) | MCP server or app | What the customer paid with |
 | `paymentVerifiedAt`, `paymentVerifiedBy` = `"auto"` | MCP server or app, with the payment | Marks the order as paid (refund rules key off `paymentVerifiedAt`) |
 | `paymentAmountReceived` | admin (legacy Approve only) | What the admin actually saw arrive |
+| `payToBkash`, `payToNagad` | MCP server (place_order) | The kitchen's numbers the customer was told to pay |
+| `confirmedAt` | app (Confirm) | When the customer confirmed |
+| `paymentConfirmedByChefAt` | chef app (Accept) | The chef found the money in their bKash/Nagad |
+| `chefCancelNote` | chef app (payment not received) | Shown to the customer and in admin-web |
 | `paymentNote` | admin (Ask again) | Shown to the customer, e.g. "TrxID not found, check it" |
 | `rejectReason` | admin (Reject) | Shown to the customer |
 | `refundStatus` (`"due"`/`"refunded"`), `refundAmount`, `refundReason` | whoever cancels a paid order (chef app, admin, expiry) | Money owed back |

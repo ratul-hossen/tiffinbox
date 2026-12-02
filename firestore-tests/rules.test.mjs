@@ -20,6 +20,7 @@ const cust = env.authenticatedContext(CUST).firestore();
 const chef = env.authenticatedContext(CHEF_UID).firestore();
 const admin = env.authenticatedContext(ADMIN).firestore();
 const anon = env.unauthenticatedContext().firestore();
+const other = env.authenticatedContext("someOtherChefUid").firestore();
 
 // Exactly the shape FirestoreOrderRepository.placeOrder writes.
 const order = (over = {}) => ({
@@ -144,6 +145,9 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   // Paid (admin-verified) agent orders waiting for the chef.
   const paid = (over) => agentOrder({ status: "Placed", placedAt: now - 60000, paymentMethod: "BKASH", paymentVerifiedAt: now - 60000, ...over });
   await setDoc(doc(db, "orders", "p1"), paid());
+  await setDoc(doc(db, "orders", "c1"), paid({ paymentVerifiedBy: "auto" }));
+  await setDoc(doc(db, "orders", "c2"), paid({ paymentVerifiedBy: "auto" }));
+  await setDoc(doc(db, "orders", "c3"), paid({ paymentVerifiedBy: "auto" }));
   await setDoc(doc(db, "orders", "p2"), paid({ refundStatus: "due", refundAmount: 15, refundReason: "overpaid" }));
   await setDoc(doc(db, "orders", "p3"), paid({ placedAt: now - 13 * 3600000, paymentVerifiedAt: now - 13 * 3600000 }));
   await setDoc(doc(db, "orders", "n2"), order({ placedAt: now - 13 * 3600000 }));
@@ -214,6 +218,22 @@ await t("the customer may still cancel during the grace period", () =>
   assertSucceeds(updateDoc(doc(cust, "orders", "g3"), { status: "Cancelled", cancelReason: "customer", cancelledAt: Date.now() })));
 await t("customer can't read another person's TrxID claims", () =>
   assertFails(getDoc(doc(chef, "payment_txn_ids", "BKASH_TRX1234567"))));
+
+// The chef checks the agent order's payment in their own bKash/Nagad app.
+await t("chef accepts a paid agent order, stamping that they found the money", () =>
+  assertSucceeds(updateDoc(doc(chef, "orders", "c1"), { status: "Accepted", paymentConfirmedByChefAt: Date.now() })));
+await t("…the stamp can't be backdated", () =>
+  assertFails(updateDoc(doc(chef, "orders", "c3"), { status: "Accepted", paymentConfirmedByChefAt: Date.now() - 86400000 })));
+await t("…and 'payment not received' isn't possible once accepted", () =>
+  assertFails(updateDoc(doc(chef, "orders", "c1"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now() })));
+await t("chef cancels as 'payment not received' with a note and no refund", () =>
+  assertSucceeds(updateDoc(doc(chef, "orders", "c2"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now(), chefCancelNote: "This TrxID isn't in my bKash" })));
+await t("the customer can't cancel their paid order as 'payment not received'", () =>
+  assertFails(updateDoc(doc(cust, "orders", "c3"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now() })));
+await t("another chef can't do it either", () =>
+  assertFails(updateDoc(doc(other, "orders", "c3"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now() })));
+await t("an over-long note is refused", () =>
+  assertFails(updateDoc(doc(chef, "orders", "c3"), { status: "Cancelled", cancelReason: "payment_not_received", cancelledAt: Date.now(), chefCancelNote: "x".repeat(301) })));
 
 await t("customer cancels an unpaid agent order and plates go back", () => {
   const b = writeBatch(cust);

@@ -810,7 +810,7 @@
     <string name="agent_orders_confirm">অর্ডার কনফার্ম করুন</string>
     <string name="agent_orders_cancel">বাতিল</string>
     <string name="agent_orders_pay_title">আগে পেমেন্ট করুন (ক্যাশ অন ডেলিভারি নেই)</string>
-    <string name="agent_orders_pay_steps">নিচের TiffinBox নম্বরে bKash বা Nagad দিয়ে ৳%1$d Send Money করুন, তারপর কনফার্মেশন SMS-এর TrxID লিখুন।</string>
+    <string name="agent_orders_pay_steps">নিচের কিচেনের নম্বরে bKash বা Nagad দিয়ে ৳%1$d Send Money করুন, তারপর কনফার্মেশন SMS-এর TrxID লিখুন। কিচেন নিজের অ্যাপে মিলিয়ে অর্ডার নেবে।</string>
     <string name="agent_orders_pay_deadline">%1$s-এর মধ্যে পেমেন্ট না করলে অর্ডার বাতিল হবে।</string>
     <string name="agent_orders_txn_label">ট্রানজ্যাকশন আইডি (TrxID)</string>
     <string name="agent_orders_pay_submit">পেমেন্ট জমা দিন</string>
@@ -839,9 +839,24 @@
     <string name="orders_refund_due">৳%1$d রিফান্ড বাকি - যে নম্বর থেকে পাঠিয়েছিলেন সেখানে ফেরত যাবে</string>
     <string name="orders_refunded">৳%1$d রিফান্ড হয়েছে (TrxID %2$s)</string>
     <string name="orders_refunded_no_trx">৳%1$d রিফান্ড হয়েছে</string>
-    <string name="chef_agent_prepaid_badge">🤖 AI এজেন্টের অর্ডার · TiffinBox-এ আগেই পেমেন্ট হয়েছে - টাকা নেবেন না</string>
+    <string name="chef_agent_prepaid_badge">🤖 AI এজেন্টের অর্ডার · কাস্টমার আপনার নম্বরে আগেই টাকা পাঠিয়েছেন - ক্যাশ নেবেন না</string>
     <string name="chat_agent_paid_warning_title">এই অর্ডারের টাকা দেওয়া হয়ে গেছে</string>
     <string name="chat_agent_paid_warning_body">এই কাস্টমার তার অর্ডারের টাকা আগেই TiffinBox-কে দিয়েছেন। শুধু অন্য কিছুর জন্য টাকা চাইবেন।</string>
     <string name="chat_agent_paid_warning_continue">অন্য কিছুর জন্য চাইব</string>
     <string name="chat_agent_paid_warning_back">ফিরে যান</string>
+    <string name="chef_agent_check_title">Accept করার আগে আপনার %1$s অ্যাপে টাকা এসেছে কিনা দেখুন</string>
+    <string name="chef_agent_check_trx">TrxID: %1$s</string>
+    <string name="chef_agent_check_copy">কপি</string>
+    <string name="chef_agent_check_from">যে নম্বর থেকে পাঠিয়েছে: …%1$s</string>
+    <string name="chef_agent_check_amount">টাকার পরিমাণ: ৳%1$d</string>
+    <string name="chef_agent_check_time">জমা দিয়েছে: %1$s</string>
+    <string name="chef_agent_check_hint">%1$s অ্যাপের লেনদেনে এই TrxID, পরিমাণ আর নম্বর মিলিয়ে নিন। না মিললে Reject → পেমেন্ট পাইনি।</string>
+    <string name="chef_agent_accept_paid">টাকা পেয়েছি - Accept</string>
+    <string name="chef_agent_reject_title">এই অর্ডার বাতিল করবেন?</string>
+    <string name="chef_agent_reject_body">কেন বাতিল করছেন বেছে নিন। কাস্টমারকে কারণসহ নোটিফিকেশন যাবে। (TrxID %1$s)</string>
+    <string name="chef_agent_reject_note">নোট (ঐচ্ছিক), যেমন: এই TrxID আমার বিকাশে নেই</string>
+    <string name="chef_agent_reject_no_payment">পেমেন্ট পাইনি / TrxID মেলেনি</string>
+    <string name="chef_agent_reject_cant_make">অর্ডারটা নিতে পারছি না (টাকা ফেরত দিতে হবে)</string>
+    <string name="chef_agent_reject_back">ফিরে যান</string>
+    <string name="chef_agent_reject_failed">বাতিল করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।</string>
 </resources>

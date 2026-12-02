@@ -767,7 +767,7 @@
     <string name="agent_orders_confirm">Confirm order</string>
     <string name="agent_orders_cancel">Cancel</string>
     <string name="agent_orders_pay_title">Pay in advance (no cash on delivery)</string>
-    <string name="agent_orders_pay_steps">Send Money ৳%1$d by bKash or Nagad to the TiffinBox number below, then type the TrxID from the confirmation SMS.</string>
+    <string name="agent_orders_pay_steps">Send Money ৳%1$d by bKash or Nagad to the kitchen\'s number below, then type the TrxID from the confirmation SMS. The kitchen checks it in its own app before accepting.</string>
     <string name="agent_orders_pay_deadline">Pay within %1$s or the order is cancelled.</string>
     <string name="agent_orders_txn_label">Transaction ID (TrxID)</string>
     <string name="agent_orders_pay_submit">Submit payment</string>
@@ -796,9 +796,24 @@
     <string name="orders_refund_due">৳%1$d refund due - it goes back to the number you paid from</string>
     <string name="orders_refunded">৳%1$d refunded (TrxID %2$s)</string>
     <string name="orders_refunded_no_trx">৳%1$d refunded</string>
-    <string name="chef_agent_prepaid_badge">🤖 AI agent order · Prepaid to TiffinBox - don\'t collect money</string>
+    <string name="chef_agent_prepaid_badge">🤖 AI agent order · The customer sent the money to your number - don\'t collect cash</string>
     <string name="chat_agent_paid_warning_title">This order is already paid</string>
     <string name="chat_agent_paid_warning_body">This customer already paid TiffinBox for their order. Only request money for something else.</string>
     <string name="chat_agent_paid_warning_continue">Request for something else</string>
     <string name="chat_agent_paid_warning_back">Go back</string>
+    <string name="chef_agent_check_title">Check your %1$s app for this payment before accepting</string>
+    <string name="chef_agent_check_trx">TrxID: %1$s</string>
+    <string name="chef_agent_check_copy">Copy</string>
+    <string name="chef_agent_check_from">Sent from a number ending …%1$s</string>
+    <string name="chef_agent_check_amount">Amount: ৳%1$d</string>
+    <string name="chef_agent_check_time">Submitted: %1$s</string>
+    <string name="chef_agent_check_hint">Match the TrxID, amount and number in your %1$s transactions. If they don\'t match, Reject → Payment not received.</string>
+    <string name="chef_agent_accept_paid">Payment found - Accept</string>
+    <string name="chef_agent_reject_title">Cancel this order?</string>
+    <string name="chef_agent_reject_body">Choose why. The customer is notified with the reason. (TrxID %1$s)</string>
+    <string name="chef_agent_reject_note">Note (optional), e.g. this TrxID isn\'t in my bKash</string>
+    <string name="chef_agent_reject_no_payment">Payment not received / TrxID doesn\'t match</string>
+    <string name="chef_agent_reject_cant_make">I can\'t make this order (refund the customer)</string>
+    <string name="chef_agent_reject_back">Back</string>
+    <string name="chef_agent_reject_failed">Couldn\'t cancel. Check your internet and try again.</string>
 </resources>

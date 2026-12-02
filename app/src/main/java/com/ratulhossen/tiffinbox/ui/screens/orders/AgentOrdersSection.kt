@@ -90,7 +90,14 @@ private fun AgentOrderCard(order: AgentOrderUi, paymentNumber: String, now: Long
     val clipboard = LocalClipboardManager.current
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var method by remember { mutableStateOf("BKASH") }
+    // The customer pays the kitchen's own number; older orders carry none and use TiffinBox's.
+    val hasKitchenNumbers = order.payToBkash.isNotBlank() || order.payToNagad.isNotBlank()
+    var method by remember { mutableStateOf(if (hasKitchenNumbers && order.payToBkash.isBlank()) "NAGAD" else "BKASH") }
+    val payTo = when {
+        !hasKitchenNumbers -> paymentNumber
+        method == "NAGAD" -> order.payToNagad
+        else -> order.payToBkash
+    }
     var txn by remember { mutableStateOf("") }
     var last4 by remember { mutableStateOf("") }
     val failed = stringResource(R.string.agent_orders_action_failed)
@@ -204,8 +211,13 @@ private fun AgentOrderCard(order: AgentOrderUi, paymentNumber: String, now: Long
                     Text(stringResource(R.string.agent_orders_pay_title), fontWeight = FontWeight.SemiBold)
                     Text(stringResource(R.string.agent_orders_pay_steps, order.total), style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(paymentNumber, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        IconButton(onClick = { clipboard.setText(AnnotatedString(paymentNumber)) }) {
+                        Text(
+                            (if (method == "NAGAD") "Nagad " else "bKash ") + payTo,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        IconButton(onClick = { clipboard.setText(AnnotatedString(payTo)) }) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.agent_mcp_copy))
                         }
                     }
@@ -224,8 +236,12 @@ private fun AgentOrderCard(order: AgentOrderUi, paymentNumber: String, now: Long
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = method == "BKASH", onClick = { method = "BKASH" }, label = { Text("bKash") })
-                        FilterChip(selected = method == "NAGAD", onClick = { method = "NAGAD" }, label = { Text("Nagad") })
+                        if (!hasKitchenNumbers || order.payToBkash.isNotBlank()) {
+                            FilterChip(selected = method == "BKASH", onClick = { method = "BKASH" }, label = { Text("bKash") })
+                        }
+                        if (!hasKitchenNumbers || order.payToNagad.isNotBlank()) {
+                            FilterChip(selected = method == "NAGAD", onClick = { method = "NAGAD" }, label = { Text("Nagad") })
+                        }
                     }
                     OutlinedTextField(
                         value = txn,

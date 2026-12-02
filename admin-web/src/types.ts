@@ -213,8 +213,18 @@ export interface Order {
   mealQuantities?: Record<string, number>;
   platesReserved?: boolean;
   platesRestored?: boolean;
-  // AI agent orders (mcp-server): prepaid by bKash/Nagad to TiffinBox, verified here.
+  // AI agent orders (mcp-server): prepaid by bKash/Nagad straight to the
+  // kitchen's own number; the chef checks it (docs/AGENT_PAYMENTS.md).
   source?: "agent" | string;
+  /** The kitchen's numbers the customer was told to pay (copied when the order was placed). */
+  payToBkash?: string;
+  payToNagad?: string;
+  /** When the customer tapped Confirm in the app. */
+  confirmedAt?: number;
+  /** When the chef said they found the money in their bKash/Nagad and accepted. */
+  paymentConfirmedByChefAt?: number;
+  /** The chef's note when cancelling as "payment_not_received". */
+  chefCancelNote?: string;
   agentClientName?: string;
   customerName?: string;
   customerPhone?: string;
