@@ -1,7 +1,6 @@
 package com.ratulhossen.tiffinbox.ui.screens.search
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,10 +12,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +42,12 @@ import com.ratulhossen.tiffinbox.data.model.MealUi
 import com.ratulhossen.tiffinbox.domain.ml.MlSearchIntentModel
 import com.ratulhossen.tiffinbox.domain.ml.MlSearchMatcher
 import com.ratulhossen.tiffinbox.ui.components.ChefCard
+import com.ratulhossen.tiffinbox.ui.components.CountPill
+import com.ratulhossen.tiffinbox.ui.components.FlatCard
+import com.ratulhossen.tiffinbox.ui.components.PillChip
+import com.ratulhossen.tiffinbox.ui.components.PillSegmentedControl
+import com.ratulhossen.tiffinbox.ui.components.SectionHeader
+import com.ratulhossen.tiffinbox.ui.components.TiffinButton
 import com.ratulhossen.tiffinbox.ui.components.MealCard
 import com.ratulhossen.tiffinbox.ui.components.PhotoEmptyState
 import com.ratulhossen.tiffinbox.util.RECOMMEND_RADIUS_KM
@@ -206,9 +220,21 @@ fun SearchScreen(
         scoredChefResults.map { it.item }
     }
 
+    val clearAllFilters = {
+        sortBy = FoodSortOption.RELEVANCE
+        priceFilter = PriceFilterOption.ALL
+        vegOnly = false
+        inStockOnly = false
+        todaySpecialOnly = false
+        lessOilOnly = false
+        topRatedOnly = false
+        selectedCategory = null
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(20.dp, 16.dp, 20.dp, 8.dp)) {
-            OutlinedTextField(
+        Column(modifier = Modifier.padding(20.dp, 8.dp, 20.dp, 12.dp)) {
+            // Filled pill search field, BiteDash-style: no outline, soft grey fill.
+            TextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = {
@@ -216,205 +242,188 @@ fun SearchScreen(
                         stringResource(
                             if (searchMode == SearchMode.FOOD) R.string.search_placeholder
                             else R.string.search_kitchens_placeholder
-                        )
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                leadingIcon = {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.search_clear_query))
                         }
                     }
                 },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = MaterialTheme.colorScheme.primary
+                ),
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             // Mode toggle: Food | Kitchens
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = searchMode == SearchMode.FOOD,
-                    onClick = { searchMode = SearchMode.FOOD },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    label = { Text(stringResource(R.string.search_tab_food)) }
-                )
-                SegmentedButton(
-                    selected = searchMode == SearchMode.KITCHENS,
-                    onClick = { searchMode = SearchMode.KITCHENS },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    label = { Text(stringResource(R.string.search_tab_kitchens)) }
-                )
-            }
+            PillSegmentedControl(
+                options = listOf(
+                    stringResource(R.string.search_tab_food),
+                    stringResource(R.string.search_tab_kitchens)
+                ),
+                selectedIndex = if (searchMode == SearchMode.FOOD) 0 else 1,
+                onSelect = { searchMode = if (it == 0) SearchMode.FOOD else SearchMode.KITCHENS }
+            )
         }
 
-        // Quick Filter chips: Modern food delivery style
+        // Quick filter chips: outlined pills that fill with the brand colour.
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (searchMode == SearchMode.FOOD) {
-                // Main Filter Button with Badge
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_filters),
                         selected = activeFilterCount > 0,
                         onClick = { showFilterSheet = true },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(if (activeFilterCount > 0) "Filters ($activeFilterCount)" else "Filters")
-                        }
+                        leadingIcon = Icons.Default.Tune,
+                        badgeCount = activeFilterCount
                     )
                 }
-
-                // Clear All Button (appears when any filter is active)
                 if (activeFilterCount > 0) {
                     item {
-                        AssistChip(
-                            onClick = {
-                                sortBy = FoodSortOption.RELEVANCE
-                                priceFilter = PriceFilterOption.ALL
-                                vegOnly = false
-                                inStockOnly = false
-                                todaySpecialOnly = false
-                                lessOilOnly = false
-                                topRatedOnly = false
-                                selectedCategory = null
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("Clear All") }
+                        PillChip(
+                            label = stringResource(R.string.search_clear_all),
+                            selected = false,
+                            onClick = clearAllFilters,
+                            leadingIcon = Icons.Default.Close
                         )
                     }
                 }
-
-                // 1-tap chip: Under ৳100
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_chip_under_100),
                         selected = priceFilter == PriceFilterOption.UNDER_100,
                         onClick = {
                             priceFilter = if (priceFilter == PriceFilterOption.UNDER_100) PriceFilterOption.ALL else PriceFilterOption.UNDER_100
-                        },
-                        label = { Text("Under ৳১০০") }
+                        }
                     )
                 }
-
-                // 1-tap chip: Available Now
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_chip_available_now),
                         selected = inStockOnly,
                         onClick = { inStockOnly = !inStockOnly },
-                        label = { Text("⚡ Available Now") }
+                        leadingIcon = Icons.Filled.Bolt
                     )
                 }
-
-                // 1-tap chip: Top Rated
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_chip_top_rated),
                         selected = topRatedOnly,
                         onClick = { topRatedOnly = !topRatedOnly },
-                        label = { Text("⭐ ৪.০+ রেটিং") }
+                        leadingIcon = Icons.Filled.Star
                     )
                 }
-
-                // 1-tap chip: Pure Veg
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_veg_only_chip),
                         selected = vegOnly,
                         onClick = { vegOnly = !vegOnly },
-                        label = { Text(stringResource(R.string.search_veg_only_chip)) }
+                        leadingIcon = Icons.Filled.Eco
                     )
                 }
-
-                // 1-tap chip: Today's Special
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_chip_today_special),
                         selected = todaySpecialOnly,
                         onClick = { todaySpecialOnly = !todaySpecialOnly },
-                        label = { Text("🌟 Today's Special") }
+                        leadingIcon = Icons.Filled.LocalFireDepartment
                     )
                 }
-
-                // 1-tap chip: Less Oil
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_chip_less_oil),
                         selected = lessOilOnly,
                         onClick = { lessOilOnly = !lessOilOnly },
-                        label = { Text("🌿 কম তেল") }
+                        leadingIcon = Icons.Filled.WaterDrop
                     )
                 }
-
-                // Category chips
                 items(SampleData.categories) { category ->
-                    FilterChip(
+                    PillChip(
+                        label = category,
                         selected = selectedCategory == category,
-                        onClick = {
-                            selectedCategory = if (selectedCategory == category) null else category
-                        },
-                        label = { Text(category) }
+                        onClick = { selectedCategory = if (selectedCategory == category) null else category }
                     )
                 }
             } else {
-                // Kitchens filter chips
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_distance_all),
                         selected = !nearbyOnly,
-                        onClick = { nearbyOnly = false },
-                        label = { Text(stringResource(R.string.search_distance_all)) }
+                        onClick = { nearbyOnly = false }
                     )
                 }
                 item {
-                    FilterChip(
+                    PillChip(
+                        label = stringResource(R.string.search_distance_nearby),
                         selected = nearbyOnly,
                         onClick = { nearbyOnly = true },
-                        label = { Text(stringResource(R.string.search_distance_nearby)) }
+                        leadingIcon = Icons.Filled.NearMe
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        val resultCount = if (searchMode == SearchMode.FOOD) filteredAndSortedMeals.size else chefResults.size
+        SectionHeader(
+            title = stringResource(R.string.search_results_title),
+            modifier = Modifier.padding(horizontal = 20.dp),
+            trailing = {
+                CountPill(
+                    stringResource(
+                        if (searchMode == SearchMode.FOOD) R.string.search_results_food else R.string.search_results_kitchens,
+                        resultCount
+                    )
+                )
+            }
+        )
 
         if (searchMode == SearchMode.FOOD) {
             if (hasCloseMatchesOnly) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(12.dp),
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "✨ হুবহু মেলেনি, কাছাকাছি ফলাফল দেখানো হচ্ছে:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    Icon(
+                        Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.search_close_matches),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
             }
 
             if (filteredAndSortedMeals.isEmpty()) {
                 EmptySearchState()
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filteredAndSortedMeals, key = { it.id }) { meal: MealUi ->
                         MealCard(meal = meal, onClick = { onMealClick(meal.id) })
@@ -426,8 +435,8 @@ fun SearchScreen(
                 EmptySearchState()
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(chefResults, key = { it.id }) { chef: ChefUi ->
                         ChefCard(
@@ -446,7 +455,8 @@ fun SearchScreen(
     if (showFilterSheet) {
         ModalBottomSheet(
             onDismissRequest = { showFilterSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
         ) {
             Column(
                 modifier = Modifier
@@ -454,37 +464,18 @@ fun SearchScreen(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Filter & Sort",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (activeFilterCount > 0) {
-                        TextButton(
-                            onClick = {
-                                sortBy = FoodSortOption.RELEVANCE
-                                priceFilter = PriceFilterOption.ALL
-                                vegOnly = false
-                                inStockOnly = false
-                                todaySpecialOnly = false
-                                lessOilOnly = false
-                                topRatedOnly = false
-                                selectedCategory = null
+                SectionHeader(
+                    title = stringResource(R.string.search_sheet_title),
+                    trailing = {
+                        if (activeFilterCount > 0) {
+                            TextButton(onClick = clearAllFilters) {
+                                Text(stringResource(R.string.search_reset_all), color = MaterialTheme.colorScheme.primary)
                             }
-                        ) {
-                            Text("Reset All", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                }
+                )
 
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Column(
                     modifier = Modifier
@@ -492,104 +483,92 @@ fun SearchScreen(
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    // Sort By
-                    Text("Sort By", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FoodSortOption.entries.forEach { option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { sortBy = option }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = sortBy == option,
-                                onClick = { sortBy = option }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                    SheetLabel(stringResource(R.string.search_sort_by))
+                    FlatCard {
+                        Column {
+                            FoodSortOption.entries.forEachIndexed { index, option ->
+                                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { sortBy = option }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(option.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    if (sortBy == option) {
+                                        Icon(
+                                            Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Price Range", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    SheetLabel(stringResource(R.string.search_price_range))
+                    ChipWrapRow {
                         PriceFilterOption.entries.forEach { opt ->
-                            FilterChip(
-                                selected = priceFilter == opt,
-                                onClick = { priceFilter = opt },
-                                label = { Text(opt.label) }
-                            )
+                            PillChip(label = opt.label, selected = priceFilter == opt, onClick = { priceFilter = opt })
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Dietary & Quality", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
+                    SheetLabel(stringResource(R.string.search_dietary))
+                    ChipWrapRow {
+                        PillChip(
+                            label = stringResource(R.string.search_chip_available_now),
                             selected = inStockOnly,
                             onClick = { inStockOnly = !inStockOnly },
-                            label = { Text("⚡ Available Now") }
+                            leadingIcon = Icons.Filled.Bolt
                         )
-                        FilterChip(
+                        PillChip(
+                            label = stringResource(R.string.search_veg_only_chip),
                             selected = vegOnly,
                             onClick = { vegOnly = !vegOnly },
-                            label = { Text("🥦 Pure Veg") }
+                            leadingIcon = Icons.Filled.Eco
                         )
-                        FilterChip(
+                        PillChip(
+                            label = stringResource(R.string.search_chip_top_rated),
                             selected = topRatedOnly,
                             onClick = { topRatedOnly = !topRatedOnly },
-                            label = { Text("⭐ ৪.০+ রেটিং") }
+                            leadingIcon = Icons.Filled.Star
                         )
-                        FilterChip(
+                        PillChip(
+                            label = stringResource(R.string.search_chip_today_special),
                             selected = todaySpecialOnly,
                             onClick = { todaySpecialOnly = !todaySpecialOnly },
-                            label = { Text("🌟 Today's Special") }
+                            leadingIcon = Icons.Filled.LocalFireDepartment
+                        )
+                        PillChip(
+                            label = stringResource(R.string.search_chip_less_oil),
+                            selected = lessOilOnly,
+                            onClick = { lessOilOnly = !lessOilOnly },
+                            leadingIcon = Icons.Filled.WaterDrop
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Meal Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    SheetLabel(stringResource(R.string.search_meal_category))
+                    ChipWrapRow {
                         SampleData.categories.forEach { cat ->
-                            FilterChip(
+                            PillChip(
+                                label = cat,
                                 selected = selectedCategory == cat,
-                                onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                                label = { Text(cat) }
+                                onClick = { selectedCategory = if (selectedCategory == cat) null else cat }
                             )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(
+                TiffinButton(
                     onClick = { showFilterSheet = false },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Apply Filters (${filteredAndSortedMeals.size} items)",
+                        text = stringResource(R.string.search_apply_filters, filteredAndSortedMeals.size),
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -599,11 +578,31 @@ fun SearchScreen(
 }
 
 @Composable
+private fun SheetLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 18.dp, bottom = 10.dp)
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipWrapRow(content: @Composable () -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) { content() }
+}
+
+@Composable
 private fun EmptySearchState() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 48.dp),
+            .padding(top = 32.dp),
         contentAlignment = Alignment.Center
     ) {
         PhotoEmptyState(

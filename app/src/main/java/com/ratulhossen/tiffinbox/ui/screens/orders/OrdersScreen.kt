@@ -33,8 +33,27 @@ import com.ratulhossen.tiffinbox.data.firebase.FirestoreOrderRepository
 import com.ratulhossen.tiffinbox.data.model.OrderStage
 import com.ratulhossen.tiffinbox.data.model.PastOrderUi
 import com.ratulhossen.tiffinbox.data.model.label
-import com.ratulhossen.tiffinbox.ui.components.StatTile
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import com.ratulhossen.tiffinbox.ui.components.CountPill
+import com.ratulhossen.tiffinbox.ui.components.FlatCard
+import com.ratulhossen.tiffinbox.ui.components.IconBadge
+import com.ratulhossen.tiffinbox.ui.components.PillChip
+import com.ratulhossen.tiffinbox.ui.components.SectionHeader
 import com.ratulhossen.tiffinbox.ui.components.PhotoEmptyState
+
+/** Orders list filter pills (UI only, nothing persisted). */
+private enum class OrdersFilter { ALL, ACTIVE, DELIVERED, CANCELLED }
+
+private fun PastOrderUi.matches(filter: OrdersFilter): Boolean = when (filter) {
+    OrdersFilter.ALL -> true
+    OrdersFilter.ACTIVE -> status != OrderStage.DELIVERED && status != OrderStage.CANCELLED
+    OrdersFilter.DELIVERED -> status == OrderStage.DELIVERED
+    OrdersFilter.CANCELLED -> status == OrderStage.CANCELLED
+}
 
 private val MINI_TRACKED_STAGES = listOf(
     OrderStage.PLACED,
@@ -52,6 +71,7 @@ fun OrdersScreen(onOrderAgain: () -> Unit = {}) {
     var confirmCancel by remember { mutableStateOf<PastOrderUi?>(null) }
     var cancelFailed by remember { mutableStateOf(false) }
     var reorderUnavailable by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(OrdersFilter.ALL) }
     val scope = rememberCoroutineScope()
     var agentOrders by remember { mutableStateOf<List<AgentOrderUi>>(emptyList()) }
     var paymentNumber by remember { mutableStateOf(FirestoreAppConfigRepository.DEFAULT_AGENT_PAYMENT_NUMBER) }
@@ -115,9 +135,10 @@ fun OrdersScreen(onOrderAgain: () -> Unit = {}) {
         return
     }
 
+    val shownOrders = orders.filter { it.matches(filter) }
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (agentOrders.isNotEmpty()) {
             item(key = "agent_orders") {
@@ -126,17 +147,29 @@ fun OrdersScreen(onOrderAgain: () -> Unit = {}) {
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatTile(
-                    stringResource(R.string.orders_stat_total_orders),
-                    "${orders.size}",
-                    Modifier.weight(1f)
-                )
-                StatTile(
-                    stringResource(R.string.orders_stat_total_spent),
-                    stringResource(R.string.price_tag, orders.filter { it.status != OrderStage.CANCELLED }.sumOf { it.total }),
-                    Modifier.weight(1f)
-                )
+            // Summary: two flat stat cells with tinted icon badges.
+            FlatCard {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OrdersStat(
+                        icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                        label = stringResource(R.string.orders_stat_total_orders),
+                        value = "${orders.size}",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(40.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    OrdersStat(
+                        icon = Icons.Filled.Payments,
+                        label = stringResource(R.string.orders_stat_total_spent),
+                        value = stringResource(R.string.price_tag, orders.filter { it.status != OrderStage.CANCELLED }.sumOf { it.total }),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             if (reorderUnavailable) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -154,9 +187,41 @@ fun OrdersScreen(onOrderAgain: () -> Unit = {}) {
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+            SectionHeader(
+                title = stringResource(R.string.orders_history_title),
+                trailing = { CountPill("${shownOrders.size}") }
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(OrdersFilter.entries.toList()) { f ->
+                    PillChip(
+                        label = stringResource(
+                            when (f) {
+                                OrdersFilter.ALL -> R.string.orders_filter_all
+                                OrdersFilter.ACTIVE -> R.string.orders_filter_active
+                                OrdersFilter.DELIVERED -> R.string.orders_filter_delivered
+                                OrdersFilter.CANCELLED -> R.string.orders_filter_cancelled
+                            }
+                        ),
+                        selected = filter == f,
+                        onClick = { filter = f }
+                    )
+                }
+            }
         }
-        items(orders, key = { it.id }) { order ->
+        if (shownOrders.isEmpty() && orders.isNotEmpty()) {
+            item(key = "filter_empty") {
+                Text(
+                    stringResource(R.string.orders_filter_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+        items(shownOrders, key = { it.id }) { order ->
             OrderRow(
                 order,
                 now = now,
@@ -185,30 +250,54 @@ fun OrdersScreen(onOrderAgain: () -> Unit = {}) {
 
 @Composable
 private fun OrderRow(order: PastOrderUi, now: Long, onCancel: () -> Unit, onOrderAgain: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    FlatCard {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(order.chefEmoji, fontSize = 28.sp)
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(order.chefEmoji, fontSize = 24.sp)
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(order.chefName, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        order.itemsSummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        order.chefName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         order.placedOn,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                StatusChip(order.status)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                order.itemsSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.orders_total_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
                 Text(
                     stringResource(R.string.price_tag, order.total),
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -216,7 +305,6 @@ private fun OrderRow(order: PastOrderUi, now: Long, onCancel: () -> Unit, onOrde
 
             Spacer(modifier = Modifier.height(10.dp))
             if (order.status == OrderStage.DELIVERED || order.status == OrderStage.CANCELLED) {
-                StatusChip(order.status)
                 if (order.status == OrderStage.CANCELLED && order.cancelReason.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -236,7 +324,13 @@ private fun OrderRow(order: PastOrderUi, now: Long, onCancel: () -> Unit, onOrde
                 }
                 if (order.mealQuantities.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = onOrderAgain, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onOrderAgain,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                    ) {
                         Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.orders_order_again))
@@ -366,38 +460,52 @@ private fun MiniProgressTimeline(status: OrderStage) {
                 }
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            status.label(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Medium
-        )
     }
 }
 
 @Composable
 private fun StatusChip(status: OrderStage) {
-    val isDelivered = status == OrderStage.DELIVERED
-    val containerColor = if (isDelivered) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.errorContainer
-    }
-    val contentColor = if (isDelivered) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onErrorContainer
+    val scheme = MaterialTheme.colorScheme
+    val (containerColor, contentColor) = when (status) {
+        OrderStage.DELIVERED -> com.ratulhossen.tiffinbox.ui.theme.SuccessGreen.copy(alpha = 0.14f) to com.ratulhossen.tiffinbox.ui.theme.SuccessGreen
+        OrderStage.CANCELLED -> scheme.errorContainer to scheme.onErrorContainer
+        else -> scheme.primaryContainer to scheme.onPrimaryContainer
     }
     Surface(
         color = containerColor,
         contentColor = contentColor,
-        shape = MaterialTheme.shapes.extraSmall
+        shape = CircleShape
     ) {
         Text(
             status.label(),
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
+    }
+}
+
+@Composable
+private fun OrdersStat(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        IconBadge(icon)
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

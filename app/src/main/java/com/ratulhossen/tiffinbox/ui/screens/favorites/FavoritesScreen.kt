@@ -6,9 +6,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import com.ratulhossen.tiffinbox.ui.components.PillSegmentedControl
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,18 +63,15 @@ fun FavoritesScreen(onChefClick: (String) -> Unit, onMealClick: (String) -> Unit
     val favoriteChefs = allChefs.filter { FavoritesStore.isFavorite(it.id) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = selectedTab, containerColor = Color.Transparent) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text(stringResource(R.string.favorites_tab_food, favoriteMeals.size)) }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text(stringResource(R.string.favorites_tab_kitchen, favoriteChefs.size)) }
-            )
-        }
+        PillSegmentedControl(
+            options = listOf(
+                stringResource(R.string.favorites_tab_food, favoriteMeals.size),
+                stringResource(R.string.favorites_tab_kitchen, favoriteChefs.size)
+            ),
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+        )
 
         if (selectedTab == 0) {
             FavoriteMealsList(favoriteMeals, onMealClick)

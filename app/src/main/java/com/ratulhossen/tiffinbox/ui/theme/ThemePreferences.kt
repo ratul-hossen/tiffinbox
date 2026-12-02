@@ -14,6 +14,8 @@ enum class ThemePalette {
     SUNSET_ORANGE,
     OCEAN_BLUE,
     CLASSIC_GREEN,
+    /** Flat bright orange on white, after the "BiteDash" Figma community template. */
+    BITEDASH,
     /** Material You: colors taken from the phone's wallpaper (Android 12+, falls back to BLACK_RED below that). */
     DYNAMIC
 }

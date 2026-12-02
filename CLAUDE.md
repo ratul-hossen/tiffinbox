@@ -1443,3 +1443,30 @@ Owner switched the license from "All Rights Reserved" to **GNU AGPL v3**
 the TiffinBox name/logo). `README.md` was rewritten for hackathon judging and
 describes only what is actually built (app, admin-web, MCP server, on-device
 ML, tests). Keep its numbers (test counts, tool count) in sync when they change.
+
+## BiteDash theme + non-Home restyle + purple clean-up (2026-12-03, branch feat/parvej-figma-theme)
+
+Reference: the "UI/UX Case Study Template - BiteDash" Figma community file
+(flat bright orange on white). The Figma MCP can't open community files (no
+file key until someone duplicates it into their drafts), so the look was
+taken from its public preview.
+- **New palette `ThemePalette.BITEDASH`** (Settings -> Theme, between Classic
+  Green and Dynamic; persisted by name like the rest). `BiteDashBrand` +
+  its own `BiteDashNeutralsLight/Dark` (pure white page, warm greys) in
+  Color.kt; root backdrop blobs at 30 % for it (`LocalBackdropStrength`).
+- **No purple:** `lightScheme`/`darkScheme` now set *every* `ColorScheme`
+  role from a `Neutrals` set (`surfaceContainer*`, `surfaceDim/Bright`,
+  `inverse*`, `scrim`, `surfaceTint`...). Left out, Material 3 filled them
+  with its lavender baseline - that was the purple on the white theme.
+  Ocean Blue's indigo secondary/gradient end became navy, the Dynamic swatch
+  lost its purple stop, and Dynamic now takes only accent roles from the
+  wallpaper (surfaces stay ours). `themes.xml` sets `colorPrimary/Accent`.
+  `ThemePaletteTest` fails if any fixed palette has a purple/M3-baseline role.
+- **Shared kit** `ui/components/BiteDashKit.kt`: `PillChip`,
+  `PillSegmentedControl`, `SectionHeader`, `FlatCard`, `IconBadge`,
+  `CountPill`. Used by Search (pill search field, pill chips with icons
+  instead of emoji, results header, flat filter sheet), Orders (summary card,
+  All/Active/Delivered/Cancelled pills, flat order cards with status pill),
+  Profile (header card with initial avatar, Account/More groups, outlined
+  logout) and Favorites (pill toggle). The shared top bar on non-Home tabs
+  shows the tab name in bold instead of "TiffinBox". **Home is untouched.**

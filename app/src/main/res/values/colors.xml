@@ -6,4 +6,6 @@
       instead of a white flash.
     -->
     <color name="splash_background">#000000</color>
+    <!-- Platform (non-Compose) accent: the default Black &amp; Red brand red. -->
+    <color name="brand_accent">#E11D2E</color>
 </resources>
